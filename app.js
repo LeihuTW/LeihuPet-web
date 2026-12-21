@@ -732,7 +732,7 @@ function renderSettings() {
   $("settingsStatus").textContent = "🟢 小夥伴正在畫面上";
 
   // 安裝與通知
-  const inst = card("小夥伴狀態", el("p", { text: "🟢 小夥伴正在畫面上" }));
+  const inst = card("小夥伴狀態");
   if (!isStandalone()) inst.append(el("p", { class: "note", text: "iPhone：用 Safari 打開這個網址，按下方「分享」→「加入主畫面」，就能像 App 一樣使用。\nAndroid：Chrome 選單 →「安裝應用程式」或「加到主畫面」。" }));
   if ("Notification" in window) {
     if (Notification.permission === "granted") inst.append(el("p", { class: "note", text: "✅ 已開啟通知" }));
