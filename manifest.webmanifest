@@ -1,0 +1,16 @@
+{
+  "name": "發電小夥伴",
+  "short_name": "發電小夥伴",
+  "description": "雷虎的小夥伴：聊天、待辦提醒、捷徑",
+  "lang": "zh-Hant",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#2E3238",
+  "theme_color": "#3A3F46",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

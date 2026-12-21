@@ -1,0 +1,924 @@
+/* 發電小夥伴 網頁版（PWA）
+ * 製作人 肯茲｜問題回報／功能建議：leihustore@gmail.com
+ */
+(() => {
+"use strict";
+
+// ================= 常數 =================
+const CONTENT_BASE = "https://raw.githubusercontent.com/LeihuTW/LeihuPet-content/main/";
+const KEY_HEX = "cb477a8998fec6d0eb49555216a6fdb2e44d927da8e8c6f3b97621662d62929b";
+const CHECK_INTERVAL = 3 * 60 * 60 * 1000;
+const DORMANT_AFTER = 60 * 1000;
+const DOUBLE_TAP = 280;
+
+const STATES = [
+  { key: "idle", label: "待機", hint: "平常的樣子" },
+  { key: "talk", label: "講話", hint: "跳出對話泡泡時" },
+  { key: "sleep", label: "睡覺", hint: "凌晨 2～5 點" },
+  { key: "dormant", label: "休眠", hint: "一分鐘沒點它" },
+  { key: "drag", label: "拖曳", hint: "被拖著或甩出去時" }
+];
+const CATS = [
+  { key: "general", label: "一般台詞" },
+  { key: "promo", label: "宣傳台詞" },
+  { key: "live", label: "直播相關台詞" }
+];
+const DEFAULT_LINES = [
+  ["雷虎在這裡守著你！", "general"], ["喝水了沒？", "general"], ["摸頭可以，摸尾巴要收費", "general"],
+  ["眼鏡又起霧了啦…", "general"], ["別一直滑手機，起來動一動", "general"], ["吼～（小聲）", "general"],
+  ["我一直都在，有事叫我 ⚡", "general"], ["今晚圖奇見？", "live"], ["掰歌警告⚠️ 這句台詞是我亂掰的", "live"],
+  ["今天也要好好唱歌喔", "live"], ["雷虎五周年快樂！🎉", "promo"], ["五年了欸，謝謝你一路陪著 ⚡", "promo"],
+  ["第五年也請多指教！", "promo"]
+].map(([t, c]) => ({ t, c }));
+const PRESET_LINKS = [
+  ["YouTube", "https://www.youtube.com/"], ["Twitch", "https://www.twitch.tv/"],
+  ["Instagram", "https://www.instagram.com/"], ["X", "https://x.com/"],
+  ["LINE", "https://line.me/R/"], ["Facebook", "https://www.facebook.com/"]
+];
+
+// ================= 小工具 =================
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") e.className = v;
+    else if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k in e && typeof v !== "string") e[k] = v;
+    else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+};
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const now = () => Date.now();
+function toast(msg, ms = 2200) {
+  const t = $("toast"); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
+}
+function fmtTime(ms) {
+  const d = new Date(ms);
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+// ================= 儲存（設定用 localStorage，圖檔和音檔用 IndexedDB） =================
+const LS = "leihupet:";
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(LS + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(LS + k, JSON.stringify(v)); } catch {} }
+};
+const db = {
+  _p: null,
+  open() {
+    if (!this._p) this._p = new Promise((res, rej) => {
+      const r = indexedDB.open("leihupet", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("blobs");
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+    return this._p;
+  },
+  async tx(mode, fn) {
+    const d = await this.open();
+    return new Promise((res, rej) => {
+      const t = d.transaction("blobs", mode); const s = t.objectStore("blobs");
+      const r = fn(s); t.oncomplete = () => res(r && r.result); t.onerror = () => rej(t.error);
+    });
+  },
+  get(k) { return this.tx("readonly", s => s.get(k)); },
+  put(k, v) { return this.tx("readwrite", s => s.put(v, k)); },
+  del(k) { return this.tx("readwrite", s => s.delete(k)); },
+  keys() { return this.tx("readonly", s => s.getAllKeys()); }
+};
+
+const S = {
+  get tapMode() { return store.get("tapMode", 0); },          // 0 台詞＋提醒 1 只提醒 2 只台詞
+  get remindStyle() { return store.get("remindStyle", 0); },  // 0 文字 1 驚嘆號
+  get dragMode() { return store.get("dragMode", 0); },        // 0 彈力球 1 普通
+  get voiceOn() { return store.get("voiceOn", false); },
+  catOn(c) { return store.get("cat_" + c, true); },
+  get size() { return store.get("size", 110); },
+  get todos() { return store.get("todos", []); },
+  set todos(v) { store.set("todos", v); refreshIndicators(); },
+  get links() { return store.get("links", []); },
+  set links(v) { store.set("links", v); },
+  get officialLines() { return store.get("officialLines", []); },  // [{t,c,a(音檔 key)}]
+  get installedVersion() { return store.get("installedVersion", 0); },
+  get remoteVersion() { return store.get("remoteVersion", 0); },
+  get pos() { return store.get("pos", null); }
+};
+const allLines = () => (S.officialLines.length ? S.officialLines : DEFAULT_LINES);
+const activeLines = () => allLines().filter(l => S.catOn(l.c));
+const pendingTodos = () => S.todos.filter(t => !t.done).sort((a, b) => (a.due || 9e15) - (b.due || 9e15) || a.id - b.id);
+const hasUpdate = () => S.remoteVersion > S.installedVersion;
+
+// ================= 圖樣（自選 > 官方 > 內建） =================
+const imageURLs = {};  // state -> objectURL
+async function loadImages() {
+  for (const k of Object.keys(imageURLs)) { URL.revokeObjectURL(imageURLs[k]); delete imageURLs[k]; }
+  for (const st of STATES) {
+    const blob = (await db.get("user_" + st.key).catch(() => null)) || (await db.get("official_" + st.key).catch(() => null));
+    if (blob) imageURLs[st.key] = URL.createObjectURL(blob);
+  }
+  pet.applyLook(true);
+}
+
+// ================= 小夥伴本體 =================
+const stage = $("stage"), petEl = $("pet"), inner = $("petInner"), canvas = $("petCanvas"), img = $("petImg");
+const ctx = canvas.getContext("2d");
+const pet = {
+  x: 0, y: 0, size: 110, state: "idle", stateSince: now(),
+  held: false, tilt: 0, tiltTarget: 0, bounceStart: 0, squashStart: 0, squashH: true,
+  nextBlink: now() + 2500, lastInteraction: now(), dragging: false,
+  physics: null, snap: null, currentLook: "",
+
+  bounds() {
+    const top = $("topbar").getBoundingClientRect().bottom + 4;
+    return { minX: 0, maxX: stage.clientWidth - this.size, minY: top, maxY: stage.clientHeight - this.size - 30 };
+  },
+  place() { petEl.style.transform = `translate(${this.x}px, ${this.y}px)`; bubble.follow(); },
+  resize() {
+    this.size = S.size;
+    petEl.style.width = petEl.style.height = this.size + "px";
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    canvas.width = canvas.height = Math.round(this.size * dpr);
+    const b = this.bounds();
+    this.x = clamp(this.x, b.minX, Math.max(b.minX, b.maxX));
+    this.y = clamp(this.y, b.minY, Math.max(b.minY, b.maxY));
+    this.place();
+  },
+  setState(s) {
+    if (this.state !== s) { this.state = s; this.stateSince = now(); this.applyLook(); }
+  },
+  /** 決定這一刻用圖還是用畫的 */
+  applyLook(force) {
+    const url = imageURLs[this.state] || imageURLs.idle || "";
+    const fallback = !imageURLs[this.state] && !!imageURLs.idle;
+    const key = url + "|" + fallback + "|" + this.state;
+    if (!force && key === this.currentLook) return;
+    this.currentLook = key;
+    if (url) {
+      if (img.getAttribute("src") !== url) img.src = url;
+      img.hidden = false; canvas.hidden = true;
+      img.style.opacity = fallback && this.state === "dormant" ? "0.55" : "1";
+    } else {
+      img.hidden = true; canvas.hidden = false; img.removeAttribute("src");
+    }
+  },
+  baseState() {
+    const h = new Date().getHours();
+    if (h >= 2 && h <= 5) return "sleep";
+    if (now() - this.lastInteraction >= DORMANT_AFTER) return "dormant";
+    return "idle";
+  },
+  updateState() {
+    this.setState(this.dragging ? "drag" : bubble.visible ? "talk" : this.baseState());
+  },
+  touched() { this.lastInteraction = now(); this.updateState(); },
+  bounce() { this.bounceStart = now(); },
+  squash(h) { this.squashStart = now(); this.squashH = h; },
+
+  snapToEdge() {
+    const b = this.bounds();
+    const target = this.x + this.size / 2 < stage.clientWidth / 2 ? b.minX : b.maxX;
+    this.y = clamp(this.y, b.minY, Math.max(b.minY, b.maxY));
+    const from = this.x, t0 = now(), dur = 300;
+    if (Math.abs(from - target) > 2) setTimeout(() => this.squash(true), 220);
+    this.snap = () => {
+      const p = Math.min(1, (now() - t0) / dur);
+      const c1 = 1.4, c3 = c1 + 1;   // easeOutBack
+      const e = 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2);
+      this.x = from + (target - from) * e;
+      this.place();
+      if (p >= 1) { this.snap = null; this.x = target; this.place(); store.set("pos", { side: target === b.minX ? "L" : "R", yr: this.y / stage.clientHeight }); }
+    };
+  },
+
+  startPhysics(vx, vy) {
+    const bouncy = S.dragMode === 0;
+    if (!bouncy) { vx *= 0.5; vy *= 0.5; }
+    const startE = vx * vx + vy * vy;
+    let last = now();
+    this.physics = () => {
+      const t = now(); const dt = Math.min(32, t - last) / 1000; last = t;
+      const decay = Math.exp(-1.4 * dt);
+      vx *= decay; vy *= decay;
+      this.x += vx * dt; this.y += vy * dt;
+      const b = this.bounds();
+      if (bouncy) {
+        if (this.x < b.minX) { this.x = b.minX; if (vx < 0) { vx = -vx * 0.72; this.squash(true); } }
+        if (this.x > b.maxX) { this.x = b.maxX; if (vx > 0) { vx = -vx * 0.72; this.squash(true); } }
+        if (this.y < b.minY) { this.y = b.minY; if (vy < 0) { vy = -vy * 0.72; this.squash(false); } }
+        if (this.y > b.maxY) { this.y = b.maxY; if (vy > 0) { vy = -vy * 0.72; this.squash(false); } }
+      } else {
+        if (this.x < b.minX) { this.x = b.minX; vx = 0; }
+        if (this.x > b.maxX) { this.x = b.maxX; vx = 0; }
+        if (this.y < b.minY) { this.y = b.minY; vy = 0; }
+        if (this.y > b.maxY) { this.y = b.maxY; vy = 0; }
+      }
+      this.tiltTarget = clamp(-vx * 0.5 / 110, -22, 22);
+      this.place();
+      // 動能剩 5% → 切回待機
+      if (this.dragging && vx * vx + vy * vy <= startE * 0.05) { this.dragging = false; this.touched(); }
+      if (Math.hypot(vx, vy) < 160) {
+        this.physics = null; this.tiltTarget = 0;
+        if (this.dragging) { this.dragging = false; this.touched(); }
+        this.snapToEdge();
+      }
+    };
+  }
+};
+
+// ---------- 畫預設雷虎（座標 0~100） ----------
+function drawTiger(c, st, blinking, t) {
+  const dormant = st === "dormant";
+  const fur = dormant ? "#A4AAB1" : "#8D949C", dark = "#3A3F46", light = "#E8EBEE", gold = dormant ? "#E8CF7A" : "#FFD23F";
+  const circle = (x, y, r, col) => { c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill(); };
+  const line = (x1, y1, x2, y2, col, w) => { c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); };
+  c.lineCap = "round"; c.lineJoin = "round";
+  // 項鍊
+  c.strokeStyle = "#9AA3AD"; c.lineWidth = 1.4; c.beginPath(); c.ellipse(50, 78, 16, 12, 0, 20 * Math.PI / 180, 160 * Math.PI / 180); c.stroke();
+  // 耳朵
+  const earY = dormant ? 25 : 22;
+  circle(25, earY, 11, fur); circle(75, earY, 11, fur); circle(25, earY, 6, "#CFB9B9"); circle(75, earY, 6, "#CFB9B9");
+  // 頭
+  circle(50, 50, 33, fur);
+  // 虎紋
+  line(50, 21, 50, 29, dark, 3); line(42, 23, 44, 30, dark, 2.6); line(58, 23, 56, 30, dark, 2.6);
+  line(17.5, 45, 26, 47, dark, 3); line(17.5, 53, 26, 53, dark, 3); line(82.5, 45, 74, 47, dark, 3); line(82.5, 53, 74, 53, dark, 3);
+  // 閃電髮夾
+  c.beginPath();
+  [[80, earY - 13], [72, earY - 2], [77, earY - 2], [73.5, earY + 7], [84, earY - 6], [79, earY - 6], [83, earY - 13]]
+    .forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
+  c.closePath(); c.fillStyle = gold; c.fill(); c.strokeStyle = dark; c.lineWidth = 0.8; c.stroke();
+  // 嘴部
+  c.fillStyle = light; c.beginPath(); c.ellipse(50, 65.5, 15, 10.5, 0, 0, Math.PI * 2); c.fill();
+  // 眼睛
+  if (st === "sleep" || (blinking && !pet.held && st !== "drag")) {
+    line(34, 47.5, 42, 47.5, dark, 2); line(58, 47.5, 66, 47.5, dark, 2);
+  } else if (pet.held || st === "drag") {
+    line(34, 44, 41, 47.5, dark, 2); line(41, 47.5, 34, 51, dark, 2); line(66, 44, 59, 47.5, dark, 2); line(59, 47.5, 66, 51, dark, 2);
+  } else if (dormant) {
+    c.fillStyle = dark;
+    c.beginPath(); c.ellipse(38, 48.25, 3.4, 2.25, 0, 0, Math.PI); c.fill();
+    c.beginPath(); c.ellipse(62, 48.25, 3.4, 2.25, 0, 0, Math.PI); c.fill();
+    line(33.5, 47.5, 42.5, 47.5, dark, 1.6); line(57.5, 47.5, 66.5, 47.5, dark, 1.6);
+  } else {
+    circle(38, 47, 3.4, dark); circle(62, 47, 3.4, dark); circle(39.2, 45.8, 1.1, "#fff"); circle(63.2, 45.8, 1.1, "#fff");
+  }
+  // 方框眼鏡
+  c.strokeStyle = "#1F2328"; c.lineWidth = 2.4;
+  const rr = (x, y, w, h, r) => { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); c.stroke(); };
+  rr(28, 40, 19, 14, 3.5); rr(53, 40, 19, 14, 3.5);
+  line(47, 45, 53, 45, "#1F2328", 2.4); line(28, 44, 20, 42, "#1F2328", 2.4); line(72, 44, 80, 42, "#1F2328", 2.4);
+  // 鼻子
+  c.fillStyle = "#5E4646"; c.beginPath(); c.moveTo(46, 59); c.lineTo(54, 59); c.lineTo(50, 63.5); c.closePath(); c.fill();
+  // 嘴巴
+  if (st === "talk") {
+    const open = (Math.sin((t - pet.stateSince) / 70) + 1) / 2;
+    c.fillStyle = "#6B3F45"; c.beginPath(); c.ellipse(50, 65 + open * 3, 5, 1 + open * 3, 0, 0, Math.PI * 2); c.fill();
+  } else {
+    c.strokeStyle = dark; c.lineWidth = 1.6;
+    c.beginPath(); c.ellipse(47, 63.5, 3, 3.5, 0, 0, Math.PI); c.stroke();
+    c.beginPath(); c.ellipse(53, 63.5, 3, 3.5, 0, 0, Math.PI); c.stroke();
+  }
+  // 疤痕
+  line(69, 56, 77, 65, "#B0505A", 2); line(71.5, 62, 75.5, 58.5, "#B0505A", 1.4);
+  // 單邊翅膀墜飾
+  c.strokeStyle = "#9AA3AD"; c.lineWidth = 1.2; c.beginPath(); c.arc(50, 85.5, 1.8, 0, Math.PI * 2); c.stroke();
+  c.beginPath(); c.moveTo(49, 87); c.quadraticCurveTo(40, 84, 37, 87); c.quadraticCurveTo(40, 88.5, 39, 90.5);
+  c.quadraticCurveTo(42, 91, 42, 93.5); c.quadraticCurveTo(46, 93, 49, 87); c.closePath();
+  c.fillStyle = "#DDE2E7"; c.fill(); c.strokeStyle = "#7D8690"; c.lineWidth = 0.9; c.stroke();
+}
+
+function drawZz(c, t, dim) {
+  c.fillStyle = dim ? "#8D949C" : "#3A3F46";
+  const z = Math.floor(t / 400) % 3;
+  c.font = "11px sans-serif"; c.fillText("z", 80, 22 - z);
+  c.font = "8px sans-serif"; c.fillText("z", 88, 14 - z);
+}
+
+// ---------- 每一幀 ----------
+function frame() {
+  const t = now();
+  // 物理／貼牆動畫
+  if (pet.physics) pet.physics();
+  else if (pet.snap) pet.snap();
+
+  const st = pet.state;
+  const slow = st === "dormant" || st === "sleep";
+  let dy = Math.sin(t / (slow ? 1100 : 500)) * 1.6;
+  if (pet.bounceStart) {
+    const p = (t - pet.bounceStart) / 450;
+    if (p < 1) dy -= Math.sin(p * Math.PI) * 9; else pet.bounceStart = 0;
+  }
+  let blinking = false;
+  if (t >= pet.nextBlink) {
+    if (t > pet.nextBlink + 130) pet.nextBlink = t + 2500 + Math.random() * 3000; else blinking = true;
+  }
+  pet.tilt += (pet.tiltTarget - pet.tilt) * 0.22;
+  if (Math.abs(pet.tilt) < 0.05 && pet.tiltTarget === 0) pet.tilt = 0;
+
+  let sx = 1, sy = 1;
+  if (pet.squashStart) {
+    const p = (t - pet.squashStart) / 260;
+    if (p < 1) {
+      const k = Math.sin(p * Math.PI) * 0.22;
+      if (pet.squashH) { sx = 1 - k; sy = 1 + k * 0.6; } else { sx = 1 + k * 0.6; sy = 1 - k; }
+    } else pet.squashStart = 0;
+  }
+  const held = pet.held ? 0.9 : 1;
+  const wob = st === "talk" ? Math.sin((t - pet.stateSince) / 90) * 2 : 0;
+  inner.style.transform = `translateY(${dy * pet.size / 100}px) rotate(${pet.tilt + wob}deg) scale(${sx * held}, ${sy * held})`;
+
+  // 沒有圖時才畫
+  if (!canvas.hidden) {
+    const s = canvas.width / 100;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(s, 0, 0, s, 0, 0);
+    ctx.fillStyle = pet.held ? "rgba(0,0,0,.1)" : "rgba(0,0,0,.2)";
+    ctx.beginPath(); ctx.ellipse(50, 96, pet.held ? 14 : 22, pet.held ? 2 : 3, 0, 0, Math.PI * 2); ctx.fill();
+    drawTiger(ctx, st, blinking, t);
+    if (st === "sleep" || st === "dormant") drawZz(ctx, t, st === "dormant");
+  }
+  requestAnimationFrame(frame);
+}
+
+// ================= 對話泡泡 =================
+const bubbleEl = $("bubble");
+const bubble = {
+  visible: false, _t: 0,
+  show(text, ms = 3500) {
+    bubbleEl.textContent = text; bubbleEl.hidden = false; this.visible = true;
+    bubbleEl.style.animation = "none"; void bubbleEl.offsetWidth; bubbleEl.style.animation = "";
+    this.follow();
+    clearTimeout(this._t); this._t = setTimeout(() => this.hide(), ms);
+    pet.updateState();
+  },
+  hide() { bubbleEl.hidden = true; this.visible = false; clearTimeout(this._t); pet.updateState(); },
+  follow() {
+    if (!this.visible) return;
+    const bw = bubbleEl.offsetWidth, bh = bubbleEl.offsetHeight, W = stage.clientWidth;
+    const left = pet.x + pet.size / 2 < W / 2;
+    let x = left ? pet.x + pet.size / 2 : pet.x + pet.size / 2 - bw;
+    x = clamp(x, 6, W - bw - 6);
+    let y = pet.y - bh - 4;
+    if (y < $("topbar").getBoundingClientRect().bottom + 4) y = pet.y + pet.size + 4;
+    bubbleEl.style.left = x + "px"; bubbleEl.style.top = y + "px";
+  }
+};
+
+// ================= 聲音（iOS 需要在手指點擊時先解鎖） =================
+const voice = {
+  el: new Audio(), unlocked: false, url: null,
+  unlock() {
+    if (this.unlocked) return;
+    this.el.src = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+    this.el.play().then(() => { this.el.pause(); this.unlocked = true; }).catch(() => {});
+  },
+  async play(key) {
+    if (!key || !S.voiceOn) return 0;
+    const blob = await db.get(key).catch(() => null);
+    if (!blob) return 0;
+    if (this.url) URL.revokeObjectURL(this.url);
+    this.url = URL.createObjectURL(blob);
+    this.el.src = this.url;
+    try {
+      await this.el.play();
+      return await new Promise(r => {
+        if (isFinite(this.el.duration) && this.el.duration > 0) r(this.el.duration * 1000);
+        else this.el.onloadedmetadata = () => r(isFinite(this.el.duration) ? this.el.duration * 1000 : 2500);
+        setTimeout(() => r(2500), 800);
+      });
+    } catch { return 0; }
+  }
+};
+
+// ================= 點一下的內容 =================
+let tapCount = 0, todoCursor = 0, lastLine = "";
+function nextLine() {
+  tapCount++;
+  const mode = S.tapMode;
+  const pending = mode === 2 ? [] : pendingTodos();
+  const showReminder = mode === 1 ? true : mode === 2 ? false : pending.length > 0 && tapCount % 2 === 0;
+  if (showReminder) {
+    if (!pending.length) return S.remindStyle === 1 ? null : { text: "沒有提醒事項 ✔" };
+    if (S.remindStyle === 1) return { text: "❗" };
+    const t = pending[todoCursor % pending.length]; todoCursor++;
+    const head = pending.length > 1 ? `📋 提醒事項（${(todoCursor - 1) % pending.length + 1}/${pending.length}）` : "📋 提醒事項";
+    const time = !t.due ? "" : t.due < now() ? "\n⚠ 已經過期了！" : "\n⏰ " + fmtTime(t.due);
+    return { text: `${head}\n${t.text}${time}` };
+  }
+  const pool = activeLines();
+  if (!pool.length) {
+    if (pending.length && mode !== 2) { tapCount = 1; return nextLine(); }
+    return null;
+  }
+  let l = pool[Math.floor(Math.random() * pool.length)];
+  if (pool.length > 1) while (l.t === lastLine) l = pool[Math.floor(Math.random() * pool.length)];
+  lastLine = l.t;
+  return { text: l.t, voice: l.a };
+}
+async function sayLine(line, min = 4000) {
+  const len = line.voice ? await voice.play(line.voice) : 0;
+  bubble.show(line.text, Math.max(min, len + 600));
+}
+function onSingleTap() {
+  pet.touched();
+  if (!$("panelWrap").hidden) { closePanel(); return; }
+  pet.bounce();
+  const l = nextLine();
+  if (l) sayLine(l);
+}
+function onDoubleTap() {
+  pet.touched(); bubble.hide();
+  if ($("panelWrap").hidden) openPanel(); else closePanel();
+}
+
+// ================= 觸控：點一下／點兩下／拖曳／甩 =================
+(() => {
+  let down = null, moved = false, samples = [], pendingTap = null, lastUp = 0;
+  const SLOP = 8;
+  petEl.addEventListener("pointerdown", e => {
+    voice.unlock();
+    petEl.setPointerCapture(e.pointerId);
+    pet.physics = null; pet.snap = null; pet.dragging = false; pet.touched();
+    down = { x: e.clientX, y: e.clientY, px: pet.x, py: pet.y };
+    moved = false; samples = [{ x: e.clientX, y: e.clientY, t: now() }];
+  });
+  petEl.addEventListener("pointermove", e => {
+    if (!down) return;
+    const dx = e.clientX - down.x, dy = e.clientY - down.y;
+    samples.push({ x: e.clientX, y: e.clientY, t: now() });
+    while (samples.length > 2 && now() - samples[0].t > 100) samples.shift();
+    if (!moved && Math.hypot(dx, dy) > SLOP) {
+      moved = true; clearTimeout(pendingTap); pendingTap = null;
+      bubble.hide(); closePanel();
+      pet.held = true; pet.dragging = true; pet.updateState();
+      petEl.style.cursor = "grabbing";
+    }
+    if (moved) {
+      const b = pet.bounds();
+      let nx = clamp(down.px + dx, b.minX - pet.size / 3, b.maxX + pet.size / 3);
+      if (nx < b.minX + 18) nx = b.minX;          // 靠近牆會被吸過去
+      if (nx > b.maxX - 18) nx = b.maxX;
+      pet.x = nx; pet.y = clamp(down.py + dy, b.minY, Math.max(b.minY, b.maxY));
+      const s0 = samples[0], s1 = samples[samples.length - 1];
+      const vx = s1.t > s0.t ? (s1.x - s0.x) / (s1.t - s0.t) * 1000 : 0;
+      pet.tiltTarget = clamp(-vx / 110, -22, 22);
+      pet.place();
+    }
+  });
+  const up = e => {
+    if (!down) return;
+    down = null;
+    if (moved) {
+      pet.held = false; petEl.style.cursor = "";
+      const s0 = samples[0], s1 = samples[samples.length - 1];
+      const dt = Math.max(1, s1.t - s0.t);
+      let vx = (s1.x - s0.x) / dt * 1000, vy = (s1.y - s0.y) / dt * 1000;
+      if (now() - s1.t > 80) { vx = 0; vy = 0; }      // 停住才放開＝慢慢放
+      const speed = Math.hypot(vx, vy);
+      if (e.type === "pointerup" && speed > 700) {
+        const cap = 7000, k = speed > cap ? cap / speed : 1;
+        pet.startPhysics(vx * k, vy * k);
+      } else {
+        pet.dragging = false; pet.tiltTarget = 0; pet.touched(); pet.snapToEdge();
+      }
+    } else if (e.type === "pointerup") {
+      const t = now();
+      if (pendingTap && t - lastUp <= DOUBLE_TAP) {
+        clearTimeout(pendingTap); pendingTap = null;
+        if (navigator.vibrate) navigator.vibrate(10);
+        onDoubleTap();
+      } else {
+        pendingTap = setTimeout(() => { pendingTap = null; onSingleTap(); }, DOUBLE_TAP);
+      }
+      lastUp = t;
+    }
+  };
+  petEl.addEventListener("pointerup", up);
+  petEl.addEventListener("pointercancel", up);
+  petEl.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSingleTap(); } });
+  petEl.addEventListener("contextmenu", e => e.preventDefault());
+})();
+
+// ================= 待辦提醒 =================
+function checkReminders() {
+  const list = S.todos; let changed = false;
+  for (const t of list) {
+    if (!t.done && t.due && !t.notified && t.due <= now()) {
+      t.notified = true; changed = true;
+      remind(t.text);
+    }
+  }
+  if (changed) S.todos = list;
+}
+function remind(text) {
+  pet.touched(); pet.bounce(); setTimeout(() => pet.bounce(), 500);
+  bubble.show(S.remindStyle === 1 ? "❗" : "⏰ 時間到！\n" + text, 8000);
+  if ("Notification" in window && Notification.permission === "granted" && navigator.serviceWorker) {
+    navigator.serviceWorker.ready.then(r => r.showNotification("⏰ 小夥伴提醒你", { body: text, icon: "icons/icon-192.png", tag: "todo" })).catch(() => {});
+  }
+}
+function refreshIndicators() {
+  const n = pendingTodos().length;
+  $("petBadge").hidden = !(S.remindStyle === 1 && n > 0);
+  $("petGift").hidden = !hasUpdate();
+  const chip = $("todoChip");
+  chip.hidden = n === 0; chip.textContent = S.remindStyle === 1 ? "❗" : `待辦 ${n}`;
+}
+
+// ================= 內容更新（加密更新包） =================
+const hexToBytes = h => Uint8Array.from(h.match(/../g).map(x => parseInt(x, 16)));
+const b64ToBytes = b => Uint8Array.from(atob(b), ch => ch.charCodeAt(0));
+async function fetchText(path) {
+  const r = await fetch(CONTENT_BASE + path + "?t=" + Math.floor(now() / 60000), { cache: "no-store" });
+  if (!r.ok) throw new Error("伺服器回應 " + r.status);
+  return r;
+}
+async function checkUpdate(force) {
+  if (!force && now() - store.get("lastCheck", 0) < CHECK_INTERVAL) { refreshIndicators(); return; }
+  try {
+    const v = parseInt((await (await fetchText("version.txt")).text()).trim(), 10);
+    if (v > 0) store.set("remoteVersion", v);
+    store.set("lastCheck", now());
+  } catch {}
+  refreshIndicators();
+}
+async function decryptPack(buf) {
+  const b = new Uint8Array(buf);
+  if (b.length < 32 || String.fromCharCode(...b.subarray(0, 4)) !== "LHP1") throw new Error("更新包格式不對");
+  const key = await crypto.subtle.importKey("raw", hexToBytes(KEY_HEX), "AES-GCM", false, ["decrypt"]);
+  const zipped = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b.subarray(4, 16) }, key, b.subarray(16));
+  const json = await new Response(new Blob([zipped]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+  return JSON.parse(json);
+}
+async function sha1(bytes) {
+  return [...new Uint8Array(await crypto.subtle.digest("SHA-1", bytes))].map(x => x.toString(16).padStart(2, "0")).join("");
+}
+const MIME = { mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg", wav: "audio/wav", webm: "audio/webm" };
+async function doUpdate() {
+  let remote = S.remoteVersion;
+  try { remote = parseInt((await (await fetchText("version.txt")).text()).trim(), 10) || remote; store.set("remoteVersion", remote); } catch {}
+  if (remote && remote <= S.installedVersion) return { upToDate: true };
+  const j = await decryptPack(await (await fetchText("update.pack")).arrayBuffer());
+  const version = j.version || now();
+  // 台詞
+  const before = new Set(allLines().map(l => l.t));
+  const lines = []; const keep = new Set(); let voiced = 0;
+  for (const o of j.lines || []) {
+    if (typeof o === "string") { if (o.trim()) lines.push({ t: o.trim(), c: "general" }); continue; }
+    const t = (o.t || "").trim(); if (!t) continue;
+    const c = CATS.some(x => x.key === o.c) ? o.c : "general";
+    const line = { t, c };
+    if (o.a) {
+      const bytes = b64ToBytes(o.a);
+      const key = "voice_" + (await sha1(bytes));
+      if (!(await db.get(key))) await db.put(key, new Blob([bytes], { type: MIME[o.x] || "audio/mp4" }));
+      keep.add(key); line.a = key; voiced++;
+    }
+    lines.push(line);
+  }
+  const newLines = lines.map(l => l.t).filter(t => !before.has(t));
+  if (lines.length) {
+    store.set("officialLines", lines);
+    for (const k of await db.keys()) if (String(k).startsWith("voice_") && !keep.has(k)) await db.del(k);
+  }
+  // 圖樣
+  const newImages = [];
+  for (const st of STATES) {
+    const b64 = (j.images || {})[st.key];
+    const k = "official_" + st.key;
+    if (!b64) { await db.del(k); continue; }
+    const bytes = b64ToBytes(b64);
+    const old = await db.get(k);
+    if (old) {
+      const ob = new Uint8Array(await old.arrayBuffer());
+      if (ob.length === bytes.length && ob.every((v, i) => v === bytes[i])) continue;
+    }
+    const gif = bytes[0] === 0x47 && bytes[1] === 0x49;
+    await db.put(k, new Blob([bytes], { type: gif ? "image/gif" : "image/png" }));
+    newImages.push(st);
+  }
+  store.set("installedVersion", version);
+  if (S.remoteVersion < version) store.set("remoteVersion", version);
+  await loadImages();
+  return { newLines, newImages, voiced, note: (j.note || "").trim() };
+}
+let updating = false;
+async function runUpdate() {
+  if (updating) return;
+  updating = true; renderSettings();
+  try {
+    const r = await doUpdate();
+    if (r.upToDate) toast("已經是最新的內容了");
+    else showReveal(r);
+  } catch (e) {
+    toast("更新失敗：" + (e.message || e) + "\n請確認網路後再試一次", 3500);
+  }
+  updating = false; refreshIndicators(); renderSettings();
+}
+function showReveal(r) {
+  const m = $("modal"); m.textContent = "";
+  m.append(el("div", { class: "big", text: "🎉 小夥伴更新了！" }));
+  if (r.note) m.append(el("p", { text: r.note }));
+  if (r.newLines.length) {
+    m.append(el("p", { text: `💬 學會了 ${r.newLines.length} 句新台詞${r.voiced ? "（含配音）" : ""}` }));
+    m.append(el("div", { class: "say", text: "「" + r.newLines[Math.floor(Math.random() * r.newLines.length)] + "」" }));
+    if (r.newLines.length > 1) m.append(el("p", { class: "note", text: "其他的點小夥伴慢慢發現吧！" }));
+  }
+  if (r.newImages.length) {
+    m.append(el("p", { text: "🖼 換上新造型：" + r.newImages.map(s => s.label).join("、") }));
+    const imgs = el("div", { class: "imgs" });
+    for (const st of r.newImages) if (imageURLs[st.key]) imgs.append(el("img", { src: imageURLs[st.key], alt: st.label }));
+    m.append(imgs);
+  }
+  if (!r.newLines.length && !r.newImages.length && !r.note) m.append(el("p", { text: "內容整理了一下，小夥伴精神更好了！" }));
+  m.append(el("button", { class: "btn primary full", text: "太好了！", onclick: () => {
+    $("modalWrap").hidden = true;
+    closeSettings();
+    if (r.newLines.length) {
+      const t = r.newLines[Math.floor(Math.random() * r.newLines.length)];
+      const line = allLines().find(l => l.t === t);
+      voice.unlock();
+      sayLine({ text: t, voice: line && line.a }, 5000);
+      pet.bounce();
+    }
+  } }));
+  $("modalWrap").hidden = false;
+}
+
+// ================= 點兩下的選單 =================
+function linkIcon(url) {
+  const ic = el("span", { class: "ic" });
+  try {
+    const host = new URL(url).hostname;
+    const im = el("img", { alt: "", src: "https://www.google.com/s2/favicons?sz=64&domain=" + host });
+    im.onerror = () => { ic.textContent = "🔗"; };
+    ic.append(im);
+  } catch { ic.textContent = "🔗"; }
+  return ic;
+}
+function openPanel() {
+  const p = $("panel"); p.textContent = "";
+  p.append(el("div", { class: "sheethead" },
+    el("span", { class: "t", text: "⚡ 小夥伴的小抄" }),
+    el("button", { class: "iconbtn", "aria-label": "關閉", text: "✕", onclick: closePanel })));
+  if (hasUpdate()) p.append(el("button", { class: "btn primary full", text: "🎁 有新內容！點我更新", onclick: () => { closePanel(); runUpdate(); } }));
+
+  p.append(el("h3", { text: "待辦" }));
+  const input = el("input", { type: "text", placeholder: "新增待辦…", enterkeyhint: "done" });
+  const add = () => {
+    const t = input.value.trim(); if (!t) return;
+    S.todos = [...S.todos, { id: now(), text: t, done: false }];
+    openPanel(); bubble.show("收到！記下來了", 2000);
+  };
+  input.addEventListener("keydown", e => { if (e.key === "Enter") add(); });
+  p.append(el("div", { style: "display:flex;gap:8px" }, input, el("button", { class: "btn", text: "＋", onclick: add })));
+  const todos = S.todos.slice().sort((a, b) => a.done - b.done || (a.due || 9e15) - (b.due || 9e15));
+  if (!todos.length) p.append(el("p", { class: "note", text: "目前沒有待辦，好棒！" }));
+  for (const t of todos.slice(0, 12)) p.append(todoRow(t, () => openPanel()));
+
+  p.append(el("h3", { text: "捷徑" }));
+  const links = S.links;
+  if (!links.length) p.append(el("p", { class: "note", text: "還沒有捷徑，到「⚙ 編輯」新增" }));
+  else {
+    const grid = el("div", { class: "apps" });
+    for (const l of links) grid.append(el("a", { class: "app", href: l.url, target: "_blank", rel: "noopener", onclick: () => closePanel() },
+      linkIcon(l.url), el("span", { class: "nm", text: l.name })));
+    p.append(grid);
+  }
+  p.append(el("div", { class: "btnrow" },
+    el("button", { class: "btn", text: "⚙ 編輯", onclick: () => { closePanel(); openSettings(); } })));
+  $("panelWrap").hidden = false;
+}
+function closePanel() { $("panelWrap").hidden = true; }
+$("panelWrap").addEventListener("click", e => { if (e.target === $("panelWrap")) closePanel(); });
+
+function todoRow(t, rerender) {
+  const cb = el("input", { type: "checkbox", checked: !!t.done });
+  cb.addEventListener("change", () => {
+    S.todos = S.todos.map(x => x.id === t.id ? { ...x, done: cb.checked } : x);
+    if (cb.checked) { pet.bounce(); bubble.show(["辦完了！讚啦 ⚡", "太強了吧！", "又完成一件！", "雷虎幫你蓋章 ✔"][Math.floor(Math.random() * 4)], 2500); }
+    rerender();
+  });
+  const late = !t.done && t.due && t.due < now();
+  const label = el("label", { class: "opt grow" }, cb,
+    el("span", {}, el("span", { class: t.done ? "done" : "", text: t.text }),
+      t.due ? el("div", { class: "sub" + (late ? " late" : ""), text: (late ? "⚠ 已過期 " : "⏰ ") + fmtTime(t.due) }) : null));
+  return el("div", { class: "row" }, label,
+    el("button", { class: "linkbtn", text: "刪除", onclick: () => { S.todos = S.todos.filter(x => x.id !== t.id); rerender(); } }));
+}
+
+// ================= 設定頁 =================
+function openSettings() { renderSettings(); $("settings").hidden = false; }
+function closeSettings() { $("settings").hidden = true; refreshIndicators(); }
+$("openSettings").addEventListener("click", openSettings);
+$("closeSettings").addEventListener("click", closeSettings);
+
+const card = (title, ...kids) => el("section", { class: "card" }, el("h2", { text: title }), ...kids);
+function radios(name, options, value, onPick) {
+  return el("div", {}, ...options.map((o, i) => {
+    const r = el("input", { type: "radio", name, checked: i === value });
+    r.addEventListener("change", () => r.checked && onPick(i));
+    return el("label", { class: "opt" }, r, el("span", { text: o }));
+  }));
+}
+const isStandalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+
+function renderSettings() {
+  const body = $("settingsBody"); body.textContent = "";
+  $("settingsStatus").textContent = "🟢 小夥伴正在畫面上";
+
+  // 安裝與通知
+  const inst = card("小夥伴狀態", el("p", { text: "🟢 小夥伴正在畫面上" }));
+  if (!isStandalone()) inst.append(el("p", { class: "note", text: "iPhone：用 Safari 打開這個網址，按下方「分享」→「加入主畫面」，就能像 App 一樣使用。\nAndroid：Chrome 選單 →「安裝應用程式」或「加到主畫面」。" }));
+  if ("Notification" in window) {
+    if (Notification.permission === "granted") inst.append(el("p", { class: "note", text: "✅ 已開啟通知" }));
+    else inst.append(el("button", { class: "btn full", text: "開啟通知（待辦時間到時提醒）", onclick: async () => {
+      try { await Notification.requestPermission(); } catch {}
+      renderSettings();
+    } }));
+  } else inst.append(el("p", { class: "note", text: "這台手機的瀏覽器不支援通知。iPhone 需要 iOS 16.4 以上，並先「加入主畫面」再打開。" }));
+  inst.append(el("p", { class: "note", text: "網頁版的提醒只在小夥伴開著時準時；關掉後，下次打開會補提醒。" }));
+  body.append(inst);
+
+  // 內容更新
+  const v = S.installedVersion;
+  body.append(card("內容更新",
+    el("p", { text: v ? "目前內容：" + new Date(v).toLocaleString("zh-TW", { hour12: false }) + " 版" : "目前內容：內建版本" }),
+    hasUpdate() ? el("p", { style: "color:var(--y)", text: "🎁 有新內容！按下更新看看多了什麼" }) : null,
+    el("button", { class: "btn full" + (hasUpdate() ? " primary" : ""), text: updating ? "更新中…" : "更新", onclick: runUpdate })));
+
+  // 待辦
+  const tIn = el("input", { type: "text", placeholder: "要做什麼？" });
+  const dIn = el("input", { type: "datetime-local", "aria-label": "提醒時間" });
+  const tList = el("div");
+  const renderTodos = () => {
+    tList.textContent = "";
+    const list = S.todos.slice().sort((a, b) => a.done - b.done || (a.due || 9e15) - (b.due || 9e15));
+    if (!list.length) tList.append(el("p", { class: "note", text: "目前沒有待辦" }));
+    for (const t of list) tList.append(todoRow(t, renderTodos));
+  };
+  renderTodos();
+  body.append(card("待辦清單", tIn,
+    el("p", { class: "note", style: "margin-top:8px", text: "提醒時間（可不填）" }), dIn,
+    el("button", { class: "btn primary full", text: "新增", onclick: () => {
+      const t = tIn.value.trim(); if (!t) { toast("先輸入要做什麼"); return; }
+      const due = dIn.value ? new Date(dIn.value).getTime() : null;
+      if (due && due <= now()) { toast("提醒時間已經過了，請重選"); return; }
+      S.todos = [...S.todos, { id: now(), text: t, done: false, due }];
+      tIn.value = ""; dIn.value = ""; renderTodos(); bubble.show("收到！記下來了", 2000);
+    } }), el("div", { style: "margin-top:8px" }, tList)));
+
+  // 捷徑
+  const lName = el("input", { type: "text", placeholder: "名稱（例如：我的頻道）" });
+  const lUrl = el("input", { type: "url", placeholder: "網址（https://…）", style: "margin-top:8px" });
+  const lList = el("div");
+  const renderLinks = () => {
+    lList.textContent = "";
+    const links = S.links;
+    if (!links.length) lList.append(el("p", { class: "note", text: "還沒有捷徑" }));
+    links.forEach((l, i) => lList.append(el("div", { class: "row" },
+      el("span", { class: "app", style: "padding:0" }, linkIcon(l.url)),
+      el("div", { class: "grow" }, el("div", { text: l.name }), el("div", { class: "sub", text: l.url })),
+      i > 0 ? el("button", { class: "linkbtn plain", "aria-label": "往上移", text: "↑", onclick: () => {
+        const a = S.links; [a[i - 1], a[i]] = [a[i], a[i - 1]]; S.links = a; renderLinks();
+      } }) : null,
+      el("button", { class: "linkbtn", text: "移除", onclick: () => { S.links = S.links.filter((_, j) => j !== i); renderLinks(); } }))));
+  };
+  renderLinks();
+  const addLink = (name, url) => {
+    if (S.links.length >= 12) { toast("最多 12 個捷徑"); return; }
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = "https://" + url;
+    S.links = [...S.links, { name: name || url, url }]; renderLinks();
+  };
+  body.append(card("捷徑（最多 12 個）",
+    el("p", { class: "note", text: "網頁版只能開「網址」，有 App 的網站（YouTube、IG 等）通常會自動跳到 App。" }),
+    el("div", { class: "chips" }, ...PRESET_LINKS.map(([n, u]) => el("button", { text: "＋ " + n, onclick: () => addLink(n, u) }))),
+    lName, lUrl,
+    el("button", { class: "btn full", text: "＋ 新增捷徑", onclick: () => {
+      const u = lUrl.value.trim(); if (!u) { toast("請輸入網址"); return; }
+      addLink(lName.value.trim(), u); lName.value = ""; lUrl.value = "";
+    } }), el("div", { style: "margin-top:8px" }, lList)));
+
+  // 點一下
+  body.append(card("點一下要顯示什麼",
+    radios("tapMode", ["台詞＋提醒事項（輪流）", "只顯示提醒事項", "只顯示台詞"], S.tapMode, i => store.set("tapMode", i)),
+    el("h4", { text: "提醒事項的顯示方式" }),
+    radios("remindStyle", ["顯示文字（事項內容、時間）", "只用驚嘆號 ❗（小夥伴頭上掛紅色標記）"], S.remindStyle, i => { store.set("remindStyle", i); refreshIndicators(); }),
+    el("p", { class: "note", text: "選驚嘆號時，事項內容只在點兩下的選單裡看得到。" })));
+
+  // 台詞
+  const sw = el("input", { type: "checkbox", checked: S.voiceOn });
+  sw.addEventListener("change", () => { store.set("voiceOn", sw.checked); if (sw.checked) voice.unlock(); });
+  body.append(card("台詞設定",
+    el("p", { class: "note", text: "勾選要讓小夥伴說哪些台詞：" }),
+    ...CATS.map(c => {
+      const cb = el("input", { type: "checkbox", checked: S.catOn(c.key) });
+      cb.addEventListener("change", () => store.set("cat_" + c.key, cb.checked));
+      return el("label", { class: "opt" }, cb, el("span", { text: c.label }));
+    }),
+    el("label", { class: "opt", style: "border-top:1px solid var(--border);margin-top:6px;padding-top:12px" },
+      el("span", { class: "grow", text: "台詞聲音（有配音的台詞會播出聲音）" }),
+      el("span", { class: "switch" }, sw, el("span"))),
+    el("p", { class: "note", text: "iPhone 請把側邊的靜音開關關掉，才聽得到聲音。" })));
+
+  // 拖曳手感
+  body.append(card("拖曳手感",
+    radios("dragMode", ["彈力球模式（甩出去會在畫面上反彈）", "普通拖曳模式（滑動減半、不反彈）"], S.dragMode, i => store.set("dragMode", i))));
+
+  // 外觀
+  const sizeLabel = el("p", { text: "大小：" + S.size });
+  const range = el("input", { type: "range", min: "64", max: "200", step: "1", value: String(S.size), "aria-label": "小夥伴大小" });
+  range.addEventListener("input", () => { sizeLabel.textContent = "大小：" + range.value; store.set("size", +range.value); pet.resize(); });
+  range.addEventListener("change", () => pet.snapToEdge());
+  const stList = el("div");
+  const renderStates = async () => {
+    stList.textContent = "";
+    for (const st of STATES) {
+      const user = await db.get("user_" + st.key).catch(() => null);
+      const official = await db.get("official_" + st.key).catch(() => null);
+      const shown = user || official;
+      const th = el("span", { class: "thumb" });
+      if (shown) th.append(el("img", { alt: st.label, src: URL.createObjectURL(shown) }));
+      else {
+        const cv = el("canvas", { width: 132, height: 132 });
+        const c2 = cv.getContext("2d"); c2.scale(1.32, 1.32);
+        drawTiger(c2, st.key, false, now());
+        th.append(cv);
+      }
+      const prefix = user ? (user.type === "image/gif" ? "自選 GIF・" : "自選 PNG・") : official ? "雷虎官方・" : "預設・";
+      const file = el("input", { type: "file", accept: "image/png,image/gif", hidden: true });
+      file.addEventListener("change", async () => {
+        const f = file.files[0]; file.value = ""; if (!f) return;
+        const ok = await acceptImage(f, st);
+        if (ok) { await loadImages(); renderStates(); }
+      });
+      stList.append(el("div", { class: "row" }, th,
+        el("div", { class: "grow" }, el("div", { text: st.label }), el("div", { class: "sub", text: prefix + st.hint })),
+        user ? el("button", { class: "linkbtn", text: "清除", onclick: async () => { await db.del("user_" + st.key); await loadImages(); renderStates(); } }) : null,
+        el("button", { class: "btn small" + (user ? "" : " primary"), text: "選擇圖片", onclick: () => file.click() }), file));
+    }
+  };
+  renderStates();
+  body.append(card("小夥伴外觀", sizeLabel, range,
+    el("p", { class: "note", style: "margin-top:10px", text: "目前用的是預設的雷虎，也能自行改成去背PNG、GIF，格式須為正方形" }),
+    el("p", { class: "note", text: "每種狀態都能放一張圖；沒放的狀態會沿用「待機」那張。" }),
+    stList,
+    el("button", { class: "btn full", text: "還原預設雷虎圖樣", onclick: async () => {
+      for (const st of STATES) await db.del("user_" + st.key);
+      await loadImages(); renderStates(); toast("已還原預設雷虎圖樣");
+    } })));
+
+  body.append(el("footer", { class: "credit", text: "製作人 肯茲\n問題回報／功能建議：leihustore@gmail.com" }));
+}
+
+async function acceptImage(file, st) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const png = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47;
+  const gif = bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46;
+  if (!png && !gif) { toast("只支援 PNG 或 GIF 圖片"); return false; }
+  const blob = new Blob([bytes], { type: gif ? "image/gif" : "image/png" });
+  const url = URL.createObjectURL(blob);
+  const size = await new Promise(res => { const im = new Image(); im.onload = () => res([im.naturalWidth, im.naturalHeight]); im.onerror = () => res(null); im.src = url; });
+  URL.revokeObjectURL(url);
+  if (!size) { toast("讀不到這張圖"); return false; }
+  const [w, h] = size;
+  if (Math.abs(w - h) > Math.max(w, h) * 0.02) { toast(`圖片須為正方形（目前是 ${w}×${h}）`, 3000); return false; }
+  await db.put("user_" + st.key, blob);
+  toast(`「${st.label}」換好了！`);
+  return true;
+}
+
+// ================= 啟動 =================
+function greeting() {
+  const h = new Date().getHours();
+  const base = h >= 5 && h <= 10 ? "早安！雷虎上班囉" : h <= 13 && h >= 11 ? "午安～吃飯了沒？" : h >= 14 && h <= 17 ? "下午好，再撐一下！" : h >= 18 && h <= 23 ? "晚上好！今晚要開台嗎？" : "這麼晚還不睡？";
+  const n = pendingTodos().length, mode = S.tapMode;
+  const rem = n === 0 || mode === 2 ? null : S.remindStyle === 1 ? "❗" : `你還有 ${n} 件事沒做喔`;
+  return mode === 1 ? rem : rem ? base + "\n" + rem : base;
+}
+
+function init() {
+  pet.size = S.size;
+  pet.resize();
+  const b = pet.bounds(), p = S.pos;
+  pet.x = p && p.side === "L" ? b.minX : b.maxX;
+  pet.y = clamp(p ? p.yr * stage.clientHeight : stage.clientHeight * 0.4, b.minY, Math.max(b.minY, b.maxY));
+  pet.place();
+  loadImages().catch(() => {});
+  refreshIndicators();
+  requestAnimationFrame(frame);
+  setTimeout(() => { const g = greeting(); if (g) bubble.show(g, 4500); }, 700);
+  setInterval(() => { pet.updateState(); checkReminders(); }, 5000);
+  setInterval(() => checkUpdate(false), 10 * 60 * 1000);
+  checkReminders();
+  checkUpdate(false);
+  window.addEventListener("resize", () => { pet.resize(); pet.snapToEdge(); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { checkReminders(); checkUpdate(false); pet.updateState(); } });
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+init();
+})();
