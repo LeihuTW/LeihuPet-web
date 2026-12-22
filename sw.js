@@ -1,5 +1,5 @@
 /* 發電小夥伴：離線快取。改版時把 VERSION 加 1 */
-const VERSION = "v2";
+const VERSION = "v4";
 const SHELL = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "fonts/swei-meatball.woff2"];
 
@@ -22,5 +22,7 @@ self.addEventListener("fetch", e => {
 });
 self.addEventListener("notificationclick", e => {
   e.notification.close();
+  const url = e.notification.data && e.notification.data.url;
+  if (url) { e.waitUntil(self.clients.openWindow(url)); return; }
   e.waitUntil(self.clients.matchAll({ type: "window" }).then(list => list.length ? list[0].focus() : self.clients.openWindow("./")));
 });

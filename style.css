@@ -84,7 +84,7 @@ button { font: inherit; color: inherit; }
 .btn.full { width: 100%; margin-top: 8px; }
 .btnrow { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .btnrow > * { flex: 1 1 140px; }
-input[type=text], input[type=url], input[type=datetime-local] {
+input[type=text], input[type=url], input[type=datetime-local], select {
   width: 100%; background: var(--field); color: var(--text); border: 1px solid var(--border); border-radius: 10px;
   padding: 10px 12px; font: inherit; font-size: 16px; color-scheme: dark; }
 label.opt { display: flex; align-items: center; gap: 10px; padding: 8px 2px; font-size: 15px; cursor: pointer; }

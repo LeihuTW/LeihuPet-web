@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#3A3F46">
+<title>發電小夥伴 Android 版下載</title>
+<link rel="icon" type="image/png" href="../icons/icon-192.png">
+<style>
+@font-face { font-family: "SweiMeatball"; src: url("../fonts/swei-meatball.woff2") format("woff2"); font-display: swap; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #2E3238; color: #EDEFF2; font-family: "SweiMeatball", "PingFang TC", "Noto Sans TC", sans-serif; line-height: 1.6; }
+header { background: #3A3F46; border-bottom: 3px solid #FFD23F; padding: calc(env(safe-area-inset-top) + 18px) 20px 16px; text-align: center; }
+header img { width: 96px; height: 96px; border-radius: 22px; }
+h1 { margin: 8px 0 0; font-size: 24px; font-weight: normal; }
+#ver { color: #FFD23F; font-size: 14px; }
+main { max-width: 560px; margin: 0 auto; padding: 8px 16px 40px; }
+.card { background: #353A41; border: 1px solid #4A5059; border-radius: 16px; padding: 16px; margin-top: 14px; }
+.card h2 { margin: 0 0 8px; font-size: 17px; font-weight: normal; color: #FFD23F; }
+.btn { display: block; text-align: center; text-decoration: none; background: #FFD23F; color: #2E3238; border-radius: 12px; padding: 14px; font-size: 17px; margin-top: 6px; }
+.btn.ghost { background: transparent; color: #EDEFF2; border: 1px solid #6A717B; }
+ol { padding-left: 22px; margin: 4px 0; }
+li { margin: 4px 0; }
+.note { color: #A9B0B9; font-size: 13px; white-space: pre-line; }
+footer { color: #A9B0B9; font-size: 12px; text-align: center; margin-top: 24px; }
+</style>
+</head>
+<body>
+<header>
+  <img src="../icons/icon-192.png" alt="">
+  <h1>⚡ 發電小夥伴</h1>
+  <div id="ver">Android 版</div>
+</header>
+<main>
+  <section class="card">
+    <h2>下載</h2>
+    <a class="btn" id="dl" href="LeihuPet.apk" download>下載 Android App（APK）</a>
+    <p class="note" id="notes"></p>
+  </section>
+  <section class="card">
+    <h2>安裝步驟</h2>
+    <ol>
+      <li>按上面的按鈕下載 APK</li>
+      <li>下載完成後點開檔案</li>
+      <li>如果出現「禁止安裝不明來源的應用程式」，按「設定」→ 開啟「允許此來源」，再返回安裝</li>
+      <li>Google Play 安全防護若跳出警告，選「仍要安裝」（本 App 沒有上架 Play 商店所以會提醒）</li>
+      <li>打開「發電小夥伴」，依畫面開啟懸浮視窗、通知權限，按「叫出小夥伴」</li>
+    </ol>
+    <p class="note">之後有新版本時，App 會自動提醒你，點下載直接安裝就會覆蓋，資料都會保留。</p>
+  </section>
+  <section class="card">
+    <h2>iPhone 或不想安裝 App？</h2>
+    <p class="note">可以使用網頁版：用 Safari 打開，按「分享」→「加入主畫面」。</p>
+    <a class="btn ghost" href="../">打開網頁版</a>
+  </section>
+  <footer>製作人 肯茲｜問題回報／功能建議：leihustore@gmail.com</footer>
+</main>
+<script>
+fetch("android.json?t=" + Date.now(), { cache: "no-store" }).then(r => r.json()).then(j => {
+  document.getElementById("ver").textContent = "Android 版 " + j.versionName;
+  if (j.notes) document.getElementById("notes").textContent = "這版更新：\n" + j.notes;
+}).catch(() => {});
+</script>
+</body>
+</html>

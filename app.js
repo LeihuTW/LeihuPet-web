@@ -28,8 +28,16 @@ const DEFAULT_LINES = [
   ["眼鏡又起霧了啦…", "general"], ["別一直滑手機，起來動一動", "general"], ["吼～（小聲）", "general"],
   ["我一直都在，有事叫我 ⚡", "general"], ["今晚圖奇見？", "live"], ["掰歌警告⚠️ 這句台詞是我亂掰的", "live"],
   ["今天也要好好唱歌喔", "live"], ["雷虎五周年快樂！🎉", "promo"], ["五年了欸，謝謝你一路陪著 ⚡", "promo"],
-  ["第五年也請多指教！", "promo"]
-].map(([t, c]) => ({ t, c }));
+  ["第五年也請多指教！", "promo"],
+  ["生日快樂！🎂 今天你最大！", "general", "birthday"], ["祝你生日快樂～快許個願吧！", "general", "birthday"],
+  ["聖誕快樂！🎄 雷虎也想要禮物", "general", "12-24~12-25"], ["新年快樂！今年也一起發電吧 ⚡", "general", "01-01"],
+  ["陪你一週了欸，謝謝你每天來看我", "general", null, "days:7"], ["一個月了！你是最棒的夥伴 ⚡", "general", null, "days:30"],
+  ["你已經摸我 100 次了…有點害羞", "general", null, "taps:100"]
+].map(([t, c, d, u]) => ({ t, c, d: d || undefined, u: u || undefined }));
+const TWITCH_LOGIN = "leihustore";
+const TWITCH_URL = "https://www.twitch.tv/" + TWITCH_LOGIN;
+const LIVE_SHOW_MS = 4 * 60 * 60 * 1000;
+const APP_INFO_URL = "download/android.json";
 const PRESET_LINKS = [
   ["YouTube", "https://www.youtube.com/"], ["Twitch", "https://www.twitch.tv/"],
   ["Instagram", "https://www.instagram.com/"], ["X", "https://x.com/"],
@@ -104,12 +112,39 @@ const S = {
   get officialLines() { return store.get("officialLines", []); },  // [{t,c,a(音檔 key)}]
   get installedVersion() { return store.get("installedVersion", 0); },
   get remoteVersion() { return store.get("remoteVersion", 0); },
-  get pos() { return store.get("pos", null); }
+  get pos() { return store.get("pos", null); },
+  get birthday() { return store.get("birthday", null); },     // {m, d}
+  get twitchOn() { return store.get("twitchOn", true); },
+  get liveSince() { return store.get("liveSince", 0); },
+  get stats() { return store.get("stats", { days: 0, streak: 0, taps: 0, last: "" }); },
+  set stats(v) { store.set("stats", v); },
+  get revealAt() { return store.get("revealAt", 0); }
 };
+const isLive = () => now() - S.liveSince < LIVE_SHOW_MS;
+const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+// 今天是不是符合台詞的日期（"MM-DD"、"MM-DD~MM-DD"、"birthday"）
+function dateMatches(rule, d = new Date()) {
+  if (!rule) return true;
+  const m = d.getMonth() + 1, day = d.getDate(), today = m * 100 + day;
+  if (rule === "birthday") { const b = S.birthday; return !!b && b.m === m && b.d === day; }
+  const parse = x => { const p = x.trim().split(/[-/]/); return p.length === 2 ? (+p[0]) * 100 + (+p[1]) : NaN; };
+  const [a, b] = rule.split("~"); const from = parse(a), to = b ? parse(b) : from;
+  if (isNaN(from) || isNaN(to)) return false;
+  return from <= to ? today >= from && today <= to : today >= from || today <= to;
+}
+function unlockedRule(rule) {
+  if (!rule) return true;
+  const [k, n] = rule.split(":"); const st = S.stats;
+  if (k === "days") return st.days >= +n;
+  if (k === "taps") return st.taps >= +n;
+  return true;
+}
 const allLines = () => (S.officialLines.length ? S.officialLines : DEFAULT_LINES);
-const activeLines = () => allLines().filter(l => S.catOn(l.c));
+const activeLines = () => allLines().filter(l => S.catOn(l.c) && !l.d && unlockedRule(l.u));
+const todayLines = () => allLines().filter(l => l.d && dateMatches(l.d) && unlockedRule(l.u));
 const pendingTodos = () => S.todos.filter(t => !t.done).sort((a, b) => (a.due || 9e15) - (b.due || 9e15) || a.id - b.id);
-const hasUpdate = () => S.remoteVersion > S.installedVersion;
+const hasUpdate = () => S.remoteVersion > S.installedVersion && now() >= S.revealAt;
 
 // ================= 圖樣（自選 > 官方 > 內建） =================
 const imageURLs = {};  // state -> objectURL
@@ -409,13 +444,15 @@ function nextLine() {
     const time = !t.due ? "" : t.due < now() ? "\n⚠ 已經過期了！" : "\n⏰ " + fmtTime(t.due);
     return { text: `${head}\n${t.text}${time}` };
   }
-  const pool = activeLines();
+  const normal = activeLines(), special = todayLines();
+  const liveLines = isLive() ? normal.filter(l => l.c === "live") : [];
+  const r2 = Math.random();
+  const pool = special.length && r2 < 0.5 ? special : liveLines.length && r2 < 0.75 ? liveLines : normal.length ? normal : special;
   if (!pool.length) {
     if (pending.length && mode !== 2) { tapCount = 1; return nextLine(); }
     return null;
   }
-  let l = pool[Math.floor(Math.random() * pool.length)];
-  if (pool.length > 1) while (l.t === lastLine) l = pool[Math.floor(Math.random() * pool.length)];
+  const l = pickWeighted(pool, lastLine);
   lastLine = l.t;
   return { text: l.t, voice: l.a };
 }
@@ -427,8 +464,74 @@ function onSingleTap() {
   pet.touched();
   if (!$("panelWrap").hidden) { closePanel(); return; }
   pet.bounce();
+  const st = S.stats; st.taps++; S.stats = st;
+  if (announceUnlocks()) return;
   const l = nextLine();
   if (l) sayLine(l);
+}
+
+// 依照出現機率（比重 w，預設 5）挑一句，盡量不跟上一句重複
+function pickWeighted(pool, avoid) {
+  const cand = pool.length > 1 ? (pool.filter(l => l.t !== avoid).length ? pool.filter(l => l.t !== avoid) : pool) : pool;
+  const total = cand.reduce((a, l) => a + Math.max(1, l.w || 5), 0);
+  let r = Math.random() * total;
+  for (const l of cand) { r -= Math.max(1, l.w || 5); if (r < 0) return l; }
+  return cand[cand.length - 1];
+}
+
+// ================= 每天、生日、解鎖 =================
+function markToday() {
+  const st = S.stats, today = dayKey();
+  if (st.last === today) return false;
+  const y = new Date(); y.setDate(y.getDate() - 1);
+  st.streak = st.last === dayKey(y) ? st.streak + 1 : 1;
+  st.days++; st.last = today; S.stats = st;
+  return true;
+}
+function announceUnlocks() {
+  const seen = new Set(store.get("unlockedSeen", []));
+  const fresh = allLines().find(l => l.u && !seen.has(l.t) && unlockedRule(l.u));
+  if (!fresh) return false;
+  seen.add(fresh.t); store.set("unlockedSeen", [...seen]);
+  pet.bounce(); setTimeout(() => pet.bounce(), 450);
+  sayLine({ text: "🔓 解鎖隱藏台詞！\n" + fresh.t, voice: fresh.a }, 6000);
+  return true;
+}
+function dailyCheck() {
+  if (markToday()) setTimeout(announceUnlocks, 6000);
+  if (dateMatches("birthday") && store.get("bdayGreet", "") !== dayKey()) {
+    store.set("bdayGreet", dayKey());
+    const wishes = todayLines().filter(l => l.d === "birthday");
+    const w = wishes.length ? pickWeighted(wishes) : null;
+    pet.bounce(); setTimeout(() => pet.bounce(), 500);
+    sayLine({ text: "🎂 生日快樂！\n" + (w ? w.t : "今天是你的日子！"), voice: w && w.a }, 6000);
+    return true;
+  }
+  return false;
+}
+
+// ================= Twitch 開台：每天 19:00～19:20 每 5 分鐘查一次 =================
+async function twitchTick() {
+  if (!S.twitchOn) return;
+  const d = new Date();
+  if (d.getHours() !== 19 || d.getMinutes() > 20) return;
+  if (isLive() && dayKey(new Date(S.liveSince)) === dayKey()) return;
+  const slot = dayKey() + "#" + Math.floor(d.getMinutes() / 5);
+  if (store.get("twitchSlot", "") === slot) return;
+  store.set("twitchSlot", slot);
+  try {
+    const r = await fetch("https://decapi.me/twitch/uptime/" + TWITCH_LOGIN, { cache: "no-store" });
+    const t = r.ok ? await r.text() : "";
+    if (t && !/offline/i.test(t) && /\d+\s*(second|minute|hour)/i.test(t)) onLive();
+  } catch {}
+}
+function onLive() {
+  store.set("liveSince", now());
+  pet.touched(); pet.bounce(); setTimeout(() => pet.bounce(), 450); setTimeout(() => pet.bounce(), 900);
+  bubble.show("🔴 雷虎開台了！\n點兩下打開直播", 9000);
+  if ("Notification" in window && Notification.permission === "granted" && navigator.serviceWorker) {
+    navigator.serviceWorker.ready.then(r => r.showNotification("🔴 雷虎開台了！", { body: "點這裡去 Twitch 看直播", icon: "icons/icon-192.png", tag: "live", data: { url: TWITCH_URL } })).catch(() => {});
+  }
 }
 function onDoubleTap() {
   pet.touched(); bubble.hide();
@@ -539,12 +642,17 @@ async function fetchText(path) {
 }
 async function checkUpdate(force) {
   if (!force && now() - store.get("lastCheck", 0) < CHECK_INTERVAL) { refreshIndicators(); return; }
-  try {
-    const v = parseInt((await (await fetchText("version.txt")).text()).trim(), 10);
-    if (v > 0) store.set("remoteVersion", v);
-    store.set("lastCheck", now());
-  } catch {}
+  try { await fetchMeta(); store.set("lastCheck", now()); } catch {}
   refreshIndicators();
+}
+async function fetchMeta() {
+  try {
+    const j = await (await fetchText("meta.json")).json();
+    if (j.version > 0) { store.set("remoteVersion", j.version); store.set("revealAt", j.revealAt || 0); return j.version; }
+  } catch {}
+  const v = parseInt((await (await fetchText("version.txt")).text()).trim(), 10);
+  if (v > 0) { store.set("remoteVersion", v); store.set("revealAt", 0); }
+  return v;
 }
 async function decryptPack(buf) {
   const b = new Uint8Array(buf);
@@ -560,8 +668,9 @@ async function sha1(bytes) {
 const MIME = { mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg", wav: "audio/wav", webm: "audio/webm" };
 async function doUpdate() {
   let remote = S.remoteVersion;
-  try { remote = parseInt((await (await fetchText("version.txt")).text()).trim(), 10) || remote; store.set("remoteVersion", remote); } catch {}
+  try { remote = (await fetchMeta()) || remote; } catch {}
   if (remote && remote <= S.installedVersion) return { upToDate: true };
+  if (now() < S.revealAt) return { upToDate: true };
   const j = await decryptPack(await (await fetchText("update.pack")).arrayBuffer());
   const version = j.version || now();
   // 台詞
@@ -572,6 +681,9 @@ async function doUpdate() {
     const t = (o.t || "").trim(); if (!t) continue;
     const c = CATS.some(x => x.key === o.c) ? o.c : "general";
     const line = { t, c };
+    if (o.d) line.d = o.d;
+    if (o.u) line.u = o.u;
+    if (o.w && o.w !== 5) line.w = Math.max(1, Math.min(100, o.w));
     if (o.a) {
       const bytes = b64ToBytes(o.a);
       const key = "voice_" + (await sha1(bytes));
@@ -623,10 +735,20 @@ function showReveal(r) {
   const m = $("modal"); m.textContent = "";
   m.append(el("div", { class: "big", text: "🎉 小夥伴更新了！" }));
   if (r.note) m.append(el("p", { text: r.note }));
+  // 只秀現在就聽得到的新台詞，隱藏台詞和特定日子的台詞保留驚喜
+  const byText = new Map(allLines().map(l => [l.t, l]));
+  const hearable = r.newLines.filter(t => { const l = byText.get(t); return l && !l.d && unlockedRule(l.u) && S.catOn(l.c); });
+  const hiddenN = r.newLines.filter(t => { const l = byText.get(t); return l && l.u && !unlockedRule(l.u); }).length;
+  const specialN = r.newLines.filter(t => { const l = byText.get(t); return l && l.d; }).length;
+  r.sample = hearable.length ? hearable[Math.floor(Math.random() * hearable.length)] : null;
   if (r.newLines.length) {
     m.append(el("p", { text: `💬 學會了 ${r.newLines.length} 句新台詞${r.voiced ? "（含配音）" : ""}` }));
-    m.append(el("div", { class: "say", text: "「" + r.newLines[Math.floor(Math.random() * r.newLines.length)] + "」" }));
-    if (r.newLines.length > 1) m.append(el("p", { class: "note", text: "其他的點小夥伴慢慢發現吧！" }));
+    if (r.sample) m.append(el("div", { class: "say", text: "「" + r.sample + "」" }));
+    const extra = [];
+    if (hiddenN) extra.push(`🔒 其中 ${hiddenN} 句是隱藏台詞，要多陪小夥伴才會解鎖`);
+    if (specialN) extra.push(`📅 有 ${specialN} 句只在特別的日子出現`);
+    if (hearable.length > 1) extra.push("其他的點小夥伴慢慢發現吧！");
+    if (extra.length) m.append(el("p", { class: "note", text: extra.join("\n") }));
   }
   if (r.newImages.length) {
     m.append(el("p", { text: "🖼 換上新造型：" + r.newImages.map(s => s.label).join("、") }));
@@ -638,8 +760,8 @@ function showReveal(r) {
   m.append(el("button", { class: "btn primary full", text: "太好了！", onclick: () => {
     $("modalWrap").hidden = true;
     closeSettings();
-    if (r.newLines.length) {
-      const t = r.newLines[Math.floor(Math.random() * r.newLines.length)];
+    if (r.sample) {
+      const t = r.sample;
       const line = allLines().find(l => l.t === t);
       voice.unlock();
       sayLine({ text: t, voice: line && line.a }, 5000);
@@ -665,6 +787,7 @@ function openPanel() {
   p.append(el("div", { class: "sheethead" },
     el("span", { class: "t", text: "⚡ 小夥伴的小抄" }),
     el("button", { class: "iconbtn", "aria-label": "關閉", text: "✕", onclick: closePanel })));
+  if (isLive()) p.append(el("a", { class: "btn full", style: "background:#E5484D;border-color:#E5484D;color:#fff;text-decoration:none", href: TWITCH_URL, target: "_blank", rel: "noopener", text: "🔴 雷虎直播中！點我去看", onclick: () => closePanel() }));
   if (hasUpdate()) p.append(el("button", { class: "btn primary full", text: "🎁 有新內容！點我更新", onclick: () => { closePanel(); runUpdate(); } }));
 
   p.append(el("h3", { text: "待辦" }));
@@ -825,6 +948,37 @@ function renderSettings() {
       el("span", { class: "switch" }, sw, el("span"))),
     el("p", { class: "note", text: "iPhone 請把側邊的靜音開關關掉，才聽得到聲音。" })));
 
+  // 開台通知
+  const tw = el("input", { type: "checkbox", checked: S.twitchOn });
+  tw.addEventListener("change", () => store.set("twitchOn", tw.checked));
+  body.append(card("開台通知",
+    el("label", { class: "opt" }, el("span", { class: "grow", text: "雷虎開台時通知我" }), el("span", { class: "switch" }, tw, el("span"))),
+    el("p", { class: "note", text: "每天晚上 7:00～7:20 每 5 分鐘確認一次有沒有開台。網頁版要開著小夥伴才收得到。開台期間小夥伴會多講直播相關台詞。" }),
+    el("a", { class: "btn full", href: TWITCH_URL, target: "_blank", rel: "noopener", style: "text-decoration:none", text: "打開雷虎的 Twitch" })));
+
+  // 生日
+  const b = S.birthday;
+  const mSel = el("select", { "aria-label": "月" }, ...Array.from({ length: 12 }, (_, i) => el("option", { value: String(i + 1), text: (i + 1) + " 月" })));
+  const dSel = el("select", { "aria-label": "日" });
+  const fillDays = () => { const max = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][+mSel.value - 1]; const cur = +dSel.value || 1; dSel.textContent = ""; for (let i = 1; i <= max; i++) dSel.append(el("option", { value: String(i), text: i + " 日" })); dSel.value = String(Math.min(cur, max)); };
+  mSel.value = String(b ? b.m : 1); fillDays(); dSel.value = String(b ? b.d : 1);
+  mSel.addEventListener("change", fillDays);
+  body.append(card("生日（選填）",
+    el("p", { text: b ? `🎂 你的生日：${b.m} 月 ${b.d} 日` : "還沒設定。填了生日，當天小夥伴會祝你生日快樂，還有生日限定台詞。" }),
+    el("p", { class: "note", text: "只需要月份和日期，不會問年份。" }),
+    el("div", { class: "btnrow" }, mSel, dSel),
+    el("div", { class: "btnrow" },
+      el("button", { class: "btn" + (b ? "" : " primary"), text: b ? "修改" : "設定生日", onclick: () => { store.set("birthday", { m: +mSel.value, d: +dSel.value }); store.set("bdayGreet", ""); renderSettings(); toast("生日設定好了！"); } }),
+      b ? el("button", { class: "btn", text: "不提供了", onclick: () => { store.set("birthday", null); renderSettings(); } }) : null)));
+
+  // 陪伴紀錄
+  const st = S.stats, hidden = allLines().filter(l => l.u), got = hidden.filter(l => unlockedRule(l.u)).length;
+  body.append(card("陪伴紀錄",
+    el("p", { text: `📅 陪伴天數：${st.days} 天（連續 ${st.streak} 天）` }),
+    el("p", { text: `👆 點了小夥伴：${st.taps} 次` }),
+    hidden.length ? el("p", { text: `🔓 隱藏台詞：已解鎖 ${got} / ${hidden.length} 句` }) : null,
+    el("p", { class: "note", text: "天天打開、多跟小夥伴互動，會解鎖隱藏台詞喔！" })));
+
   // 拖曳手感
   body.append(card("拖曳手感",
     radios("dragMode", ["彈力球模式（甩出去會在畫面上反彈）", "普通拖曳模式（滑動減半、不反彈）"], S.dragMode, i => store.set("dragMode", i))));
@@ -872,7 +1026,72 @@ function renderSettings() {
       await loadImages(); renderStates(); toast("已還原預設雷虎圖樣");
     } })));
 
+  // 備份與還原
+  const imp = el("input", { type: "file", accept: ".json,application/json", hidden: true });
+  imp.addEventListener("change", async () => {
+    const f = imp.files[0]; imp.value = ""; if (!f) return;
+    if (!confirm("要匯入這個備份嗎？目前的待辦、設定和陪伴紀錄會被取代。")) return;
+    try { const what = await importBackup(await f.text()); await loadImages(); pet.resize(); renderSettings(); refreshIndicators(); toast("已還原：" + what, 3000); }
+    catch (e) { toast("匯入失敗：" + (e.message || e), 3000); }
+  });
+  body.append(card("備份與還原",
+    el("p", { class: "note", text: "換手機或換瀏覽器前先匯出備份檔（含待辦、捷徑、設定、生日、陪伴紀錄、自選圖樣），再到新的地方匯入。" }),
+    el("div", { class: "btnrow" },
+      el("button", { class: "btn", text: "匯出備份", onclick: exportBackup }),
+      el("button", { class: "btn", text: "匯入備份", onclick: () => imp.click() }), imp),
+    el("p", { class: "note", text: "Android 版的備份也能匯入（App 捷徑除外）。" })));
+
+  // Android 版
+  body.append(card("Android 版",
+    el("p", { class: "note", text: "Android 手機可以安裝 App 版：小夥伴會浮在所有 App 上面，捷徑也能直接開手機裡的 App。" }),
+    el("a", { class: "btn full", href: "download/", target: "_blank", rel: "noopener", style: "text-decoration:none", text: "前往 Android 版下載頁" })));
+
   body.append(el("footer", { class: "credit", text: "製作人 肯茲\n問題回報／功能建議：leihustore@gmail.com" }));
+}
+
+// ================= 備份／還原 =================
+const bytesToB64 = bytes => { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); };
+async function exportBackup() {
+  const cats = {}; for (const c of CATS) cats[c.key] = S.catOn(c.key);
+  const images = {};
+  for (const st of STATES) { const blob = await db.get("user_" + st.key).catch(() => null); if (blob) images[st.key] = bytesToB64(new Uint8Array(await blob.arrayBuffer())); }
+  const data = {
+    app: "LeihuPet", format: 1, from: "web", exportedAt: now(),
+    todos: S.todos, links: S.links,
+    settings: { tapMode: S.tapMode, remindStyle: S.remindStyle, dragMode: S.dragMode, voiceOn: S.voiceOn, size: S.size, twitchOn: S.twitchOn, cats, birthday: S.birthday || undefined },
+    stats: S.stats, unlocked: store.get("unlockedSeen", []), images
+  };
+  const a = el("a", { href: URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" })), download: `小夥伴備份-${dayKey().replace(/-/g, "")}.json` });
+  document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  toast("備份檔已下載");
+}
+async function importBackup(text) {
+  const o = JSON.parse(text);
+  if (o.app !== "LeihuPet") throw new Error("這不是小夥伴的備份檔");
+  const done = [];
+  if (Array.isArray(o.todos)) { store.set("todos", o.todos.map(t => ({ id: t.id, text: t.text, done: !!t.done, due: t.due || null, notified: t.due && t.due <= now() }))); done.push("待辦"); }
+  if (Array.isArray(o.links)) { store.set("links", o.links.slice(0, 12)); done.push("捷徑"); }
+  const st = o.settings;
+  if (st) {
+    for (const [k, key] of [["tapMode", "tapMode"], ["remindStyle", "remindStyle"], ["dragMode", "dragMode"], ["voiceOn", "voiceOn"], ["twitchOn", "twitchOn"]]) if (k in st) store.set(key, st[k]);
+    if (st.size) store.set("size", Math.max(64, Math.min(200, st.size)));
+    if (st.cats) for (const c of CATS) if (c.key in st.cats) store.set("cat_" + c.key, !!st.cats[c.key]);
+    store.set("birthday", st.birthday && st.birthday.m ? { m: st.birthday.m, d: st.birthday.d } : null);
+    done.push("設定");
+  }
+  if (o.stats) { store.set("stats", { days: o.stats.days || 0, streak: o.stats.streak || 0, taps: o.stats.taps || 0, last: o.stats.last || "" }); done.push("陪伴紀錄"); }
+  if (Array.isArray(o.unlocked)) store.set("unlockedSeen", o.unlocked);
+  if (o.images) {
+    let n = 0;
+    for (const s2 of STATES) {
+      await db.del("user_" + s2.key);
+      const b64 = o.images[s2.key]; if (!b64) continue;
+      const bytes = b64ToBytes(b64);
+      await db.put("user_" + s2.key, new Blob([bytes], { type: bytes[0] === 0x47 ? "image/gif" : "image/png" })); n++;
+    }
+    if (n) done.push("自選圖樣");
+  }
+  return done.join("、");
 }
 
 async function acceptImage(file, st) {
@@ -911,13 +1130,13 @@ function init() {
   loadImages().catch(() => {});
   refreshIndicators();
   requestAnimationFrame(frame);
-  setTimeout(() => { const g = greeting(); if (g) bubble.show(g, 4500); }, 700);
-  setInterval(() => { pet.updateState(); checkReminders(); }, 5000);
+  setTimeout(() => { if (!dailyCheck()) { const g = greeting(); if (g) bubble.show(g, 4500); } }, 700);
+  setInterval(() => { pet.updateState(); checkReminders(); twitchTick(); }, 5000);
   setInterval(() => checkUpdate(false), 10 * 60 * 1000);
   checkReminders();
   checkUpdate(false);
   window.addEventListener("resize", () => { pet.resize(); pet.snapToEdge(); });
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) { checkReminders(); checkUpdate(false); pet.updateState(); } });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { checkReminders(); checkUpdate(false); pet.updateState(); dailyCheck(); twitchTick(); } });
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 }
 init();
