@@ -148,10 +148,21 @@ const hasUpdate = () => S.remoteVersion > S.installedVersion && now() >= S.revea
 
 // ================= 圖樣（自選 > 官方 > 內建） =================
 const imageURLs = {};  // state -> objectURL
+// 官方造型：store "skins" = [{id, name}]，圖存在 IndexedDB "skin_<id>_<狀態>"
+const skinList = () => store.get("skins", []);
+/** 用戶選的造型："" 自動（第一套）、"builtin" 預設雷虎、其他是造型 id */
+function activeSkinId() {
+  const sel = store.get("skinSel", ""), list = skinList();
+  if (sel === "builtin") return null;
+  return (list.find(k => k.id === sel) || list[0] || {}).id || null;
+}
+const officialKey = st => { const id = activeSkinId(); return id ? "skin_" + id + "_" + st : null; };
+
 async function loadImages() {
   for (const k of Object.keys(imageURLs)) { URL.revokeObjectURL(imageURLs[k]); delete imageURLs[k]; }
   for (const st of STATES) {
-    const blob = (await db.get("user_" + st.key).catch(() => null)) || (await db.get("official_" + st.key).catch(() => null));
+    const ok = officialKey(st.key);
+    const blob = (await db.get("user_" + st.key).catch(() => null)) || (ok ? await db.get(ok).catch(() => null) : null);
     if (blob) imageURLs[st.key] = URL.createObjectURL(blob);
   }
   pet.applyLook(true);
@@ -697,26 +708,34 @@ async function doUpdate() {
     store.set("officialLines", lines);
     for (const k of await db.keys()) if (String(k).startsWith("voice_") && !keep.has(k)) await db.del(k);
   }
-  // 圖樣
-  const newImages = [];
-  for (const st of STATES) {
-    const b64 = (j.images || {})[st.key];
-    const k = "official_" + st.key;
-    if (!b64) { await db.del(k); continue; }
-    const bytes = b64ToBytes(b64);
-    const old = await db.get(k);
-    if (old) {
-      const ob = new Uint8Array(await old.arrayBuffer());
-      if (ob.length === bytes.length && ob.every((v, i) => v === bytes[i])) continue;
+  // 官方造型：新格式 skins（多套），舊格式 images（一套）
+  let list = Array.isArray(j.skins) && j.skins.length ? j.skins.map((k, i) => ({ id: String(k.id || "skin" + i).replace(/[^\w-]/g, ""), name: k.name || "官方造型", images: k.images || {} }))
+    : (j.images && Object.keys(j.images).length ? [{ id: "default", name: "官方圖樣1", images: j.images }] : []);
+  const oldIds = new Set(skinList().map(k => k.id));
+  const newSkins = [];
+  for (const k of list) {
+    let changed = false;
+    for (const st of STATES) {
+      const key = "skin_" + k.id + "_" + st.key, b64 = k.images[st.key];
+      if (!b64) { if (await db.get(key)) { await db.del(key); changed = true; } continue; }
+      const bytes = b64ToBytes(b64), old = await db.get(key);
+      if (old) { const ob = new Uint8Array(await old.arrayBuffer()); if (ob.length === bytes.length && ob.every((v, i) => v === bytes[i])) continue; }
+      await db.put(key, new Blob([bytes], { type: bytes[0] === 0x47 && bytes[1] === 0x49 ? "image/gif" : "image/png" }));
+      changed = true;
     }
-    const gif = bytes[0] === 0x47 && bytes[1] === 0x49;
-    await db.put(k, new Blob([bytes], { type: gif ? "image/gif" : "image/png" }));
-    newImages.push(st);
+    if (!oldIds.has(k.id)) newSkins.push(k); else if (changed) newSkins.push({ ...k, name: k.name + "（更新）" });
   }
+  // 這次沒發布的造型（關閉開放）就移除
+  const keepIds = new Set(list.map(k => k.id));
+  for (const key of await db.keys()) {
+    const m = String(key).match(/^skin_(.+)_(idle|talk|sleep|dormant|drag)$/);
+    if ((m && !keepIds.has(m[1])) || String(key).startsWith("official_")) await db.del(key);
+  }
+  store.set("skins", list.map(k => ({ id: k.id, name: k.name })));
   store.set("installedVersion", version);
   if (S.remoteVersion < version) store.set("remoteVersion", version);
   await loadImages();
-  return { newLines, newImages, voiced, note: (j.note || "").trim() };
+  return { newLines, newSkins, voiced, note: (j.note || "").trim() };
 }
 let updating = false;
 async function runUpdate() {
@@ -731,7 +750,7 @@ async function runUpdate() {
   }
   updating = false; refreshIndicators(); renderSettings();
 }
-function showReveal(r) {
+async function showReveal(r) {
   const m = $("modal"); m.textContent = "";
   m.append(el("div", { class: "big", text: "🎉 小夥伴更新了！" }));
   if (r.note) m.append(el("p", { text: r.note }));
@@ -750,13 +769,14 @@ function showReveal(r) {
     if (hearable.length > 1) extra.push("其他的點小夥伴慢慢發現吧！");
     if (extra.length) m.append(el("p", { class: "note", text: extra.join("\n") }));
   }
-  if (r.newImages.length) {
-    m.append(el("p", { text: "🖼 換上新造型：" + r.newImages.map(s => s.label).join("、") }));
+  if (r.newSkins.length) {
+    m.append(el("p", { text: "🖼 新造型：" + r.newSkins.map(k => k.name).join("、") }));
     const imgs = el("div", { class: "imgs" });
-    for (const st of r.newImages) if (imageURLs[st.key]) imgs.append(el("img", { src: imageURLs[st.key], alt: st.label }));
+    for (const k of r.newSkins.slice(0, 5)) { const b2 = await db.get("skin_" + k.id + "_idle").catch(() => null); if (b2) imgs.append(el("img", { src: URL.createObjectURL(b2), alt: k.name })); }
     m.append(imgs);
   }
-  if (!r.newLines.length && !r.newImages.length && !r.note) m.append(el("p", { text: "內容整理了一下，小夥伴精神更好了！" }));
+  if (skinList().length > 1 && r.newSkins.length) m.append(el("p", { class: "note", text: "可以在設定的「小夥伴外觀」換造型" }));
+  if (!r.newLines.length && !r.newSkins.length && !r.note) m.append(el("p", { text: "內容整理了一下，小夥伴精神更好了！" }));
   m.append(el("button", { class: "btn primary full", text: "太好了！", onclick: () => {
     $("modalWrap").hidden = true;
     closeSettings();
@@ -988,12 +1008,32 @@ function renderSettings() {
   const range = el("input", { type: "range", min: "64", max: "200", step: "1", value: String(S.size), "aria-label": "小夥伴大小" });
   range.addEventListener("input", () => { sizeLabel.textContent = "大小：" + range.value; store.set("size", +range.value); pet.resize(); });
   range.addEventListener("change", () => pet.snapToEdge());
-  const stList = el("div");
+  const stList = el("div"), skinBox = el("div");
+  const renderSkins = async () => {
+    skinBox.textContent = "";
+    const list = skinList(); if (!list.length) return;
+    skinBox.append(el("h4", { text: "官方造型" }));
+    const active = activeSkinId();
+    const row = el("div", { style: "display:flex;gap:8px;overflow-x:auto;padding-bottom:4px" });
+    for (const [id, name] of [["builtin", "預設雷虎"], ...list.map(k => [k.id, k.name])]) {
+      const sel = id === "builtin" ? active === null : id === active;
+      const tile = el("button", { style: `flex:none;width:92px;padding:8px;border-radius:12px;background:${sel ? "rgba(255,210,63,.15)" : "var(--field)"};border:${sel ? "2px solid var(--y)" : "1px solid var(--border)"};color:${sel ? "var(--y)" : "var(--text)"};cursor:pointer`,
+        onclick: async () => { store.set("skinSel", id); await loadImages(); renderSkins(); renderStates(); toast("換上「" + name + "」"); } });
+      const th = el("div", { style: "width:64px;height:64px;margin:0 auto 4px;display:flex;align-items:center;justify-content:center" });
+      if (id === "builtin") th.append(el("img", { src: "icons/icon-192.png", alt: "", style: "width:60px;height:60px;border-radius:12px" }));
+      else { const b2 = await db.get("skin_" + id + "_idle").catch(() => null); if (b2) th.append(el("img", { src: URL.createObjectURL(b2), alt: "", style: "max-width:64px;max-height:64px" })); }
+      tile.append(th, el("div", { style: "font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis", text: (sel ? "✓ " : "") + name }));
+      row.append(tile);
+    }
+    skinBox.append(row, el("p", { class: "note", text: "下面各狀態自己放的圖會優先顯示；清除後就會用這裡選的造型。" }));
+  };
+  renderSkins();
   const renderStates = async () => {
     stList.textContent = "";
     for (const st of STATES) {
       const user = await db.get("user_" + st.key).catch(() => null);
-      const official = await db.get("official_" + st.key).catch(() => null);
+      const ok2 = officialKey(st.key);
+      const official = ok2 ? await db.get(ok2).catch(() => null) : null;
       const shown = user || official;
       const th = el("span", { class: "thumb" });
       if (shown) th.append(el("img", { alt: st.label, src: URL.createObjectURL(shown) }));
@@ -1003,7 +1043,7 @@ function renderSettings() {
         drawTiger(c2, st.key, false, now());
         th.append(cv);
       }
-      const prefix = user ? (user.type === "image/gif" ? "自選 GIF・" : "自選 PNG・") : official ? "雷虎官方・" : "預設・";
+      const prefix = user ? (user.type === "image/gif" ? "自選 GIF・" : "自選 PNG・") : official ? "官方造型・" : "預設・";
       const file = el("input", { type: "file", accept: "image/png,image/gif", hidden: true });
       file.addEventListener("change", async () => {
         const f = file.files[0]; file.value = ""; if (!f) return;
@@ -1017,7 +1057,7 @@ function renderSettings() {
     }
   };
   renderStates();
-  body.append(card("小夥伴外觀", sizeLabel, range,
+  body.append(card("小夥伴外觀", sizeLabel, range, skinBox,
     el("p", { class: "note", style: "margin-top:10px", text: "目前用的是預設的雷虎，也能自行改成去背PNG、GIF，格式須為正方形" }),
     el("p", { class: "note", text: "每種狀態都能放一張圖；沒放的狀態會沿用「待機」那張。" }),
     stList,
