@@ -1,7 +1,7 @@
 /* 發電小夥伴：離線快取。改版時把 VERSION 加 1 */
-const VERSION = "v9";
+const VERSION = "v10";
 const SHELL = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest",
-  "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "fonts/swei-meatball.woff2"];
+  "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "icons/leihu-default.png", "fonts/swei-meatball.woff2"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

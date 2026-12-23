@@ -38,6 +38,9 @@ button { font: inherit; color: inherit; }
   background: #E5484D; border: 2px solid #fff; color: #fff; font-weight: bold; display: flex;
   align-items: center; justify-content: center; font-size: 15px; animation: pulse 1.2s ease-in-out infinite; }
 #petGift { position: absolute; right: -2%; top: -6%; font-size: 26px; animation: hop .9s ease-in-out infinite; }
+#petZz { position: absolute; right: 2%; top: 0; color: #A9B0B9; font-size: 20px; font-weight: bold; animation: zz 1.6s ease-in-out infinite; pointer-events: none; }
+#petZz span { font-size: 14px; position: relative; top: -12px; margin-left: 2px; }
+@keyframes zz { 0% { transform: translateY(4px); opacity: .3; } 50% { opacity: 1; } 100% { transform: translateY(-6px); opacity: .3; } }
 @keyframes pulse { 50% { transform: scale(1.1); } }
 @keyframes hop { 50% { transform: translateY(-4px); } }
 

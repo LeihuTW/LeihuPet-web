@@ -159,14 +159,17 @@ function activeSkinId() {
 const officialKey = st => { const id = activeSkinId(); return id ? "skin_" + id + "_" + st : null; };
 
 async function loadImages() {
-  for (const k of Object.keys(imageURLs)) { URL.revokeObjectURL(imageURLs[k]); delete imageURLs[k]; }
+  for (const k of Object.keys(imageURLs)) { if (imageURLs[k].startsWith("blob:")) URL.revokeObjectURL(imageURLs[k]); delete imageURLs[k]; }
   for (const st of STATES) {
     const ok = officialKey(st.key);
     const blob = (await db.get("user_" + st.key).catch(() => null)) || (ok ? await db.get(ok).catch(() => null) : null);
     if (blob) imageURLs[st.key] = URL.createObjectURL(blob);
   }
+  // 沒有任何圖時，用預設雷虎頭像當「待機」圖（其他狀態沿用並加上效果）
+  if (!imageURLs.idle) imageURLs.idle = DEFAULT_IMG;
   pet.applyLook(true);
 }
+const DEFAULT_IMG = "icons/leihu-default.png";
 
 // ================= 小夥伴本體 =================
 const stage = $("stage"), petEl = $("pet"), inner = $("petInner"), canvas = $("petCanvas"), img = $("petImg");
@@ -375,6 +378,10 @@ function frame() {
   const held = pet.held ? 0.9 : 1;
   const wob = st === "talk" ? Math.sin((t - pet.stateSince) / 90) * 2 : 0;
   inner.style.transform = `translateY(${dy * pet.size / 100}px) rotate(${pet.tilt + wob}deg) scale(${sx * held}, ${sy * held})`;
+
+  // 用圖片時，睡覺／休眠沒有專屬圖就在頭上冒 Zz
+  const zz = canvas.hidden && (st === "sleep" || st === "dormant") && !imageURLs[st];
+  if ($("petZz").hidden === zz) $("petZz").hidden = !zz;
 
   // 沒有圖時才畫
   if (!canvas.hidden) {
@@ -1103,7 +1110,7 @@ function renderSettings() {
       const tile = el("button", { style: `flex:none;width:92px;padding:8px;border-radius:12px;background:${sel ? "rgba(255,210,63,.15)" : "var(--field)"};border:${sel ? "2px solid var(--y)" : "1px solid var(--border)"};color:${sel ? "var(--y)" : "var(--text)"};cursor:pointer`,
         onclick: async () => { store.set("skinSel", id); await loadImages(); renderSkins(); renderStates(); toast("換上「" + name + "」"); } });
       const th = el("div", { style: "width:64px;height:64px;margin:0 auto 4px;display:flex;align-items:center;justify-content:center" });
-      if (id === "builtin") th.append(el("img", { src: "icons/icon-192.png", alt: "", style: "width:60px;height:60px;border-radius:12px" }));
+      if (id === "builtin") th.append(el("img", { src: DEFAULT_IMG, alt: "", style: "max-width:64px;max-height:64px" }));
       else { const b2 = await db.get("skin_" + id + "_idle").catch(() => null); if (b2) th.append(el("img", { src: URL.createObjectURL(b2), alt: "", style: "max-width:64px;max-height:64px" })); }
       tile.append(th, el("div", { style: "font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis", text: (sel ? "✓ " : "") + name }));
       row.append(tile);
@@ -1120,12 +1127,7 @@ function renderSettings() {
       const shown = user || official;
       const th = el("span", { class: "thumb" });
       if (shown) th.append(el("img", { alt: st.label, src: URL.createObjectURL(shown) }));
-      else {
-        const cv = el("canvas", { width: 132, height: 132 });
-        const c2 = cv.getContext("2d"); c2.scale(1.32, 1.32);
-        drawTiger(c2, st.key, false, now());
-        th.append(cv);
-      }
+      else th.append(el("img", { alt: st.label, src: DEFAULT_IMG, style: st.key === "dormant" ? "opacity:.55" : "" }));
       const prefix = user ? (user.type === "image/gif" ? "自選 GIF・" : "自選 PNG・") : official ? "官方造型・" : "預設・";
       const file = el("input", { type: "file", accept: "image/png,image/gif", hidden: true });
       file.addEventListener("change", async () => {
