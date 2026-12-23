@@ -1079,8 +1079,7 @@ function renderSettings() {
   mSel.value = String(b ? b.m : 1); fillDays(); dSel.value = String(b ? b.d : 1);
   mSel.addEventListener("change", fillDays);
   body.append(card("生日（選填）",
-    el("p", { text: b ? `🎂 你的生日：${b.m} 月 ${b.d} 日` : "還沒設定。填了生日，當天小夥伴會祝你生日快樂，還有生日限定台詞。" }),
-    el("p", { class: "note", text: "只需要月份和日期，不會問年份。" }),
+    el("p", { text: b ? `🎂 你的生日：${b.m} 月 ${b.d} 日` : "設定可能會有驚喜" }),
     el("div", { class: "btnrow" }, mSel, dSel),
     el("div", { class: "btnrow" },
       el("button", { class: "btn" + (b ? "" : " primary"), text: b ? "修改" : "設定生日", onclick: () => { store.set("birthday", { m: +mSel.value, d: +dSel.value }); store.set("bdayGreet", ""); renderSettings(); toast("生日設定好了！"); } }),
