@@ -455,10 +455,10 @@ function nextLine() {
     const time = !t.due ? "" : t.due < now() ? "\n⚠ 已經過期了！" : "\n⏰ " + fmtTime(t.due);
     return { text: `${head}\n${t.text}${time}` };
   }
+  // 節日／生日台詞當天混進平常的台詞一起抽，機率照每句的設定（不額外加權）；開台中多講直播台詞
   const normal = activeLines(), special = todayLines();
   const liveLines = isLive() ? normal.filter(l => l.c === "live") : [];
-  const r2 = Math.random();
-  const pool = special.length && r2 < 0.5 ? special : liveLines.length && r2 < 0.75 ? liveLines : normal.length ? normal : special;
+  const pool = liveLines.length && Math.random() < 0.25 ? liveLines : normal.concat(special);
   if (!pool.length) {
     if (pending.length && mode !== 2) { tapCount = 1; return nextLine(); }
     return null;

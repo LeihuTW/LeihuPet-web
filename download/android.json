@@ -1,6 +1,6 @@
 {
-  "versionCode": 3,
-  "versionName": "1.2",
+  "versionCode": 4,
+  "versionName": "1.2.1",
   "url": "https://leihutw.github.io/LeihuPet-web/download/",
-  "notes": "新增：多套官方造型，可以在「小夥伴外觀」挑選喜歡的造型"
+  "notes": "調整：節日與生日台詞的出現機率改成和其他台詞一樣"
 }
