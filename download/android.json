@@ -1,6 +1,6 @@
 {
-  "versionCode": 5,
-  "versionName": "1.2.2",
+  "versionCode": 6,
+  "versionName": "1.2.3",
   "url": "https://leihutw.github.io/LeihuPet-web/download/",
-  "notes": "修正：待辦的提醒時間可以清除，已建立的待辦也能取消提醒"
+  "notes": "新增：雷虎風格的提醒時間選擇器（有快速選項），小抄裡也能設定提醒時間"
 }
