@@ -244,7 +244,7 @@ const pet = {
 
   startPhysics(vx, vy) {
     const bouncy = S.dragMode === 0;
-    if (!bouncy) { vx *= 0.5; vy *= 0.5; }
+    if (!bouncy) { vx *= 0.25; vy *= 0.25; }
     const startE = vx * vx + vy * vy;
     let last = now();
     this.physics = () => {
@@ -1095,7 +1095,7 @@ function renderSettings() {
 
   // 拖曳手感
   body.append(card("拖曳手感",
-    radios("dragMode", ["彈力球模式（甩出去會在畫面上反彈）", "普通拖曳模式（滑動減半、不反彈）"], S.dragMode, i => store.set("dragMode", i))));
+    radios("dragMode", ["彈力球模式（甩出去會在畫面上反彈）", "普通拖曳模式（只滑一小段、不反彈）"], S.dragMode, i => store.set("dragMode", i))));
 
   // 外觀
   const sizeLabel = el("p", { text: "大小：" + S.size });
