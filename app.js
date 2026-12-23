@@ -849,7 +849,14 @@ function todoRow(t, rerender) {
   const late = !t.done && t.due && t.due < now();
   const label = el("label", { class: "opt grow" }, cb,
     el("span", {}, el("span", { class: t.done ? "done" : "", text: t.text }),
-      t.due ? el("div", { class: "sub" + (late ? " late" : ""), text: (late ? "⚠ 已過期 " : "⏰ ") + fmtTime(t.due) }) : null));
+      t.due ? el("div", { class: "sub" + (late ? " late" : "") },
+        (late ? "⚠ 已過期 " : "⏰ ") + fmtTime(t.due),
+        el("button", { class: "linkbtn", style: "font-size:12px;padding:2px 8px", text: "✕ 取消提醒", onclick: e => {
+          e.preventDefault(); e.stopPropagation();
+          if (!confirm(`取消「${t.text}」的提醒？\n待辦會保留，只是不會再提醒。`)) return;
+          S.todos = S.todos.map(x => x.id === t.id ? { ...x, due: null, notified: false } : x);
+          rerender();
+        } })) : null));
   return el("div", { class: "row" }, label,
     el("button", { class: "linkbtn", text: "刪除", onclick: () => { S.todos = S.todos.filter(x => x.id !== t.id); rerender(); } }));
 }
@@ -906,7 +913,9 @@ function renderSettings() {
   };
   renderTodos();
   body.append(card("待辦清單", tIn,
-    el("p", { class: "note", style: "margin-top:8px", text: "提醒時間（可不填）" }), dIn,
+    el("p", { class: "note", style: "margin-top:8px", text: "提醒時間（可不填）" }),
+    el("div", { style: "display:flex;gap:8px;align-items:center" }, dIn,
+      el("button", { class: "linkbtn", style: "white-space:nowrap", text: "✕ 不提醒", onclick: () => { dIn.value = ""; } })),
     el("button", { class: "btn primary full", text: "新增", onclick: () => {
       const t = tIn.value.trim(); if (!t) { toast("先輸入要做什麼"); return; }
       const due = dIn.value ? new Date(dIn.value).getTime() : null;

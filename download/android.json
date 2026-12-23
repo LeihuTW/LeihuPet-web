@@ -1,6 +1,6 @@
 {
-  "versionCode": 4,
-  "versionName": "1.2.1",
+  "versionCode": 5,
+  "versionName": "1.2.2",
   "url": "https://leihutw.github.io/LeihuPet-web/download/",
-  "notes": "調整：節日與生日台詞的出現機率改成和其他台詞一樣"
+  "notes": "修正：待辦的提醒時間可以清除，已建立的待辦也能取消提醒"
 }
