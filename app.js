@@ -654,7 +654,7 @@ function refreshIndicators() {
 const hexToBytes = h => Uint8Array.from(h.match(/../g).map(x => parseInt(x, 16)));
 const b64ToBytes = b => Uint8Array.from(atob(b), ch => ch.charCodeAt(0));
 async function fetchText(path) {
-  const r = await fetch(CONTENT_BASE + path + "?t=" + Math.floor(now() / 60000), { cache: "no-store" });
+  const r = await fetch(CONTENT_BASE + path + "?t=" + now() + Math.random().toString(36).slice(2, 6), { cache: "no-store" });
   if (!r.ok) throw new Error("伺服器回應 " + r.status);
   return r;
 }
@@ -687,10 +687,15 @@ const MIME = { mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", ogg: "audi
 async function doUpdate() {
   let remote = S.remoteVersion;
   try { remote = (await fetchMeta()) || remote; } catch {}
-  if (remote && remote <= S.installedVersion) return { upToDate: true };
   if (now() < S.revealAt) return { upToDate: true };
+  // 版本資訊可能被伺服器快取住，所以手動按更新時一律抓更新包本身來比對
   const j = await decryptPack(await (await fetchText("update.pack")).arrayBuffer());
   const version = j.version || now();
+  if (version <= S.installedVersion) {
+    if (remote > S.installedVersion) throw new Error("伺服器還在同步新內容，過一兩分鐘再按一次更新");
+    return { upToDate: true };
+  }
+  if (remote > version) throw new Error("伺服器還在同步新內容，過一兩分鐘再按一次更新");
   // 台詞
   const before = new Set(allLines().map(l => l.t));
   const lines = []; const keep = new Set(); let voiced = 0;
@@ -1143,7 +1148,7 @@ function renderSettings() {
   };
   renderStates();
   body.append(card("小夥伴外觀", sizeLabel, range, skinBox,
-    el("p", { class: "note", style: "margin-top:10px", text: "目前用的是預設的雷虎，也能自行改成去背PNG、GIF，格式須為正方形" }),
+    el("p", { class: "note", style: "margin-top:10px", text: (activeSkinId() ? "目前用的是「" + ((skinList().find(k => k.id === activeSkinId()) || {}).name || "官方造型") + "」" : "目前用的是預設的雷虎") + "，也能自行改成去背PNG、GIF，格式須為正方形" }),
     el("p", { class: "note", text: "每種狀態都能放一張圖；沒放的狀態會沿用「待機」那張。" }),
     stList,
     el("button", { class: "btn full", text: "還原預設雷虎圖樣", onclick: async () => {
