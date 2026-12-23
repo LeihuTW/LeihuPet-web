@@ -1,6 +1,6 @@
 {
- "versionCode": 8,
- "versionName": "1.2.5",
+ "versionCode": 9,
+ "versionName": "1.2.6",
  "url": "https://leihutw.github.io/LeihuPet-web/download/",
- "notes": "預設小夥伴換成雷虎頭像"
+ "notes": "修正官方造型有時抓不到；普通拖曳滑得更短"
 }
