@@ -21,10 +21,11 @@
 <div id="stage">
   <header id="topbar">
     <span class="title">⚡ 發電小夥伴</span>
-    <span id="todoChip" class="chip" hidden></span>
+    <button id="voiceBtn" class="iconbtn" aria-label="語音開關"></button>
+    <button id="todoChip" class="chip" hidden></button>
     <button id="openSettings" class="iconbtn" aria-label="設定">⚙</button>
   </header>
-  <p id="hint" class="hint">點一下聊天・點兩下打開選單・可以拖、可以甩</p>
+  <p id="hint" class="hint">點一下聊天・點兩下打開選單・點上方「待辦」看清單</p>
 
   <div id="pet" aria-label="小夥伴" role="button" tabindex="0">
     <div id="petInner">
@@ -36,6 +37,7 @@
     <div id="petGift" hidden>🎁</div>
   </div>
   <div id="bubble" hidden></div>
+  <div id="todoBubble" hidden></div>
 </div>
 
 <!-- 點兩下的選單 -->

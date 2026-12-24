@@ -126,3 +126,55 @@ footer.credit { color: var(--sub); font-size: 12px; text-align: center; margin-t
 #toast { position: fixed; left: 50%; bottom: calc(var(--sab) + 60px); transform: translateX(-50%); z-index: 50;
   background: #1F2328; color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 10px 16px;
   font-size: 14px; max-width: 86vw; text-align: center; white-space: pre-line; }
+
+/* ---------- 滑動選擇器（App 風格滾輪） ---------- */
+.wheelrow { display: flex; gap: 8px; position: relative; margin: 10px 0; }
+.wheelrow::before { content: ""; position: absolute; left: 0; right: 0; top: 88px; height: 44px; border-radius: 10px;
+  background: rgba(255,210,63,.12); border: 1.5px solid var(--y); pointer-events: none; }
+.wheel { flex: 1; height: 220px; overflow-y: auto; scroll-snap-type: y mandatory; -webkit-overflow-scrolling: touch;
+  scrollbar-width: none; padding: 88px 0; position: relative;
+  -webkit-mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent); mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent); }
+.wheel::-webkit-scrollbar { display: none; }
+.wheel div { height: 44px; line-height: 44px; text-align: center; scroll-snap-align: center; font-size: 20px; color: var(--sub); cursor: pointer; }
+.wheel div.on { color: var(--y); font-size: 22px; }
+
+/* 提醒時間選擇器 */
+.qchip { flex: 1; min-height: 38px; padding: 6px 8px; font-size: 14px; background: var(--field); }
+.qchip.sel { border-color: var(--y); box-shadow: 0 0 0 1.5px var(--y) inset; color: var(--y); }
+.timebtn { flex: 1; min-height: 42px; padding: 4px; font-size: 24px; background: var(--header); border: 0; letter-spacing: 2px; }
+.cal { margin: 6px 0 2px; }
+.calhead { display: flex; align-items: center; gap: 6px; }
+.calhead .m { flex: 1; text-align: center; font-size: 15px; }
+.calgrid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-top: 4px; text-align: center; }
+.calgrid .w { font-size: 12px; color: var(--sub); padding: 0; line-height: 18px; }
+.calgrid button { min-height: 30px; border-radius: 10px; border: 1.5px solid transparent; background: var(--field); font-size: 14px; padding: 0; cursor: pointer; }
+.calgrid button:disabled { opacity: .3; cursor: default; }
+.calgrid button.today { border-color: var(--sub); }
+.calgrid button.sel { background: var(--y); color: var(--ony); border-color: var(--y); }
+
+/* 上方列：語音開關、待辦 */
+#voiceBtn { font-size: 20px; width: 40px; height: 40px; }
+#todoChip { cursor: pointer; border: 0; font: inherit; font-size: 13px; }
+
+/* 待辦清單泡泡 */
+#todoBubble { position: absolute; z-index: 6; width: min(300px, 86vw); max-height: 55vh; display: flex; flex-direction: column;
+  background: #fff; color: #2B2B2B; border: 2px solid #3A3F46; border-radius: 14px; padding: 10px 12px; animation: pop .18s ease-out; }
+#todoBubble .tbh { display: flex; align-items: center; gap: 6px; font-size: 15px; margin-bottom: 4px; }
+#todoBubble .tbh .t { flex: 1; }
+#todoBubble .tbh button { background: none; border: 0; font-size: 18px; color: #555; min-width: 36px; min-height: 36px; cursor: pointer; }
+#todoBubble .tblist { overflow-y: auto; -webkit-overflow-scrolling: touch; }
+#todoBubble .ti { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-top: 1px solid #e4e4e4; }
+#todoBubble .ti .tx { flex: 1; min-width: 0; cursor: pointer; }
+#todoBubble .ti .tx .s { font-size: 12px; color: #777; }
+#todoBubble .ti .tx .s.late { color: #D93A3A; }
+#todoBubble .ti button { border: 1.5px solid #ccc; background: #fff; border-radius: 10px; min-width: 38px; min-height: 36px; font-size: 14px; color: #333; cursor: pointer; }
+#todoBubble .ti button.ok { border-color: #E0B21A; background: #FFF4C7; }
+#todoBubble .more { font-size: 12px; color: #777; padding-top: 6px; }
+
+/* 更新記錄 */
+.changelog h5 { margin: 10px 0 2px; font-size: 14px; color: var(--y); font-weight: normal; }
+.changelog ul { margin: 0; padding-left: 20px; color: var(--sub); font-size: 14px; }
+
+.pickdue { padding: 14px 16px !important; }
+.pickdue .note { margin: 4px 0 2px !important; }
+.pickdue .calhead .btn.small { min-height: 34px; }

@@ -99,7 +99,7 @@ const db = {
 };
 
 const S = {
-  get tapMode() { return store.get("tapMode", 0); },          // 0 台詞＋提醒 1 只提醒 2 只台詞
+  get todoRange() { return store.get("todoRange", 3); },      // 待辦清單顯示範圍：0 一天內 1 三天內 2 一週內 3 全部
   get remindStyle() { return store.get("remindStyle", 0); },  // 0 文字 1 驚嘆號
   get dragMode() { return store.get("dragMode", 0); },        // 0 彈力球 1 普通
   get voiceOn() { return store.get("voiceOn", false); },
@@ -188,7 +188,7 @@ const pet = {
     const top = $("topbar").getBoundingClientRect().bottom + 4;
     return { minX: 0, maxX: stage.clientWidth - this.size, minY: top, maxY: stage.clientHeight - this.size - 30 };
   },
-  place() { petEl.style.transform = `translate(${this.x}px, ${this.y}px)`; bubble.follow(); },
+  place() { petEl.style.transform = `translate(${this.x}px, ${this.y}px)`; bubble.follow(); todoBubble.follow(); },
   resize() {
     this.size = S.size;
     petEl.style.width = petEl.style.height = this.size + "px";
@@ -452,28 +452,14 @@ const voice = {
 };
 
 // ================= 點一下的內容 =================
-let tapCount = 0, todoCursor = 0, lastLine = "";
+let lastLine = "";
+// 點小夥伴只講台詞；待辦改成點上方「待辦」看
 function nextLine() {
-  tapCount++;
-  const mode = S.tapMode;
-  const pending = mode === 2 ? [] : pendingTodos();
-  const showReminder = mode === 1 ? true : mode === 2 ? false : pending.length > 0 && tapCount % 2 === 0;
-  if (showReminder) {
-    if (!pending.length) return S.remindStyle === 1 ? null : { text: "沒有提醒事項 ✔" };
-    if (S.remindStyle === 1) return { text: "❗" };
-    const t = pending[todoCursor % pending.length]; todoCursor++;
-    const head = pending.length > 1 ? `📋 提醒事項（${(todoCursor - 1) % pending.length + 1}/${pending.length}）` : "📋 提醒事項";
-    const time = !t.due ? "" : t.due < now() ? "\n⚠ 已經過期了！" : "\n⏰ " + fmtTime(t.due);
-    return { text: `${head}\n${t.text}${time}` };
-  }
   // 節日／生日台詞當天混進平常的台詞一起抽，機率照每句的設定（不額外加權）；開台中多講直播台詞
   const normal = activeLines(), special = todayLines();
   const liveLines = isLive() ? normal.filter(l => l.c === "live") : [];
   const pool = liveLines.length && Math.random() < 0.25 ? liveLines : normal.concat(special);
-  if (!pool.length) {
-    if (pending.length && mode !== 2) { tapCount = 1; return nextLine(); }
-    return null;
-  }
+  if (!pool.length) return null;
   const l = pickWeighted(pool, lastLine);
   lastLine = l.t;
   return { text: l.t, voice: l.a };
@@ -485,6 +471,7 @@ async function sayLine(line, min = 4000) {
 function onSingleTap() {
   pet.touched();
   if (!$("panelWrap").hidden) { closePanel(); return; }
+  todoBubble.hide();
   pet.bounce();
   const st = S.stats; st.taps++; S.stats = st;
   if (announceUnlocks()) return;
@@ -809,50 +796,138 @@ async function showReveal(r) {
 
 // ================= 雷虎風格的提醒時間選擇器 =================
 /** 回傳 Promise：選了時間＝毫秒、按「不提醒」＝null、按取消＝undefined */
+// ================= App 風格滑動選擇器 =================
+// cols: [{ items: [{ v, t }], value }]；回傳選到的值陣列，取消回傳 undefined
+function wheelPick(title, cols, note) {
+  return new Promise(resolve => {
+    const H = 44;
+    const wrap = el("div", { class: "modalwrap", style: "z-index:50" });
+    const box = el("div", { class: "modal", style: "max-width:340px", role: "dialog", "aria-label": title });
+    const close = v => { wrap.remove(); resolve(v); };
+    const row = el("div", { class: "wheelrow" });
+    const wheels = cols.map(c => {
+      const w = el("div", { class: "wheel", tabindex: "0", role: "listbox" });
+      const items = c.items.map((it, i) => el("div", { text: it.t, role: "option", onclick: () => w.scrollTo({ top: i * H, behavior: "smooth" }) }));
+      w.append(...items);
+      let idx = Math.max(0, c.items.findIndex(it => it.v === c.value));
+      const mark = () => { items.forEach((x, i) => x.classList.toggle("on", i === idx)); };
+      w.addEventListener("scroll", () => { const n = clamp(Math.round(w.scrollTop / H), 0, items.length - 1); if (n !== idx) { idx = n; mark(); } }, { passive: true });
+      w.addEventListener("keydown", e => {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); w.scrollTo({ top: clamp(idx + (e.key === "ArrowDown" ? 1 : -1), 0, items.length - 1) * H }); }
+      });
+      mark();
+      row.append(w);
+      return { w, get value() { return c.items[idx].v; }, init() { w.scrollTop = idx * H; } };
+    });
+    box.append(el("div", { style: "color:var(--y);font-size:17px;text-align:left", text: title }));
+    if (note) box.append(el("div", { class: "note", style: "text-align:left", text: note }));
+    box.append(row,
+      el("div", { style: "display:flex;gap:8px" },
+        el("button", { class: "btn", style: "flex:1", text: "取消", onclick: () => close(undefined) }),
+        el("button", { class: "btn primary", style: "flex:1", text: "確定", onclick: () => close(wheels.map(x => x.value)) })));
+    wrap.append(box);
+    wrap.addEventListener("click", e => { if (e.target === wrap) close(undefined); });
+    document.body.append(wrap);
+    wheels.forEach(x => x.init());
+  });
+}
+const numRange = (a, b, f) => Array.from({ length: b - a + 1 }, (_, i) => ({ v: a + i, t: f(a + i) }));
+const p2 = n => String(n).padStart(2, "0");
+
+// ================= 提醒時間選擇器 =================
+// 回傳：時間（毫秒）／null（不提醒）／undefined（取消）
 function pickDue(initial) {
   return new Promise(resolve => {
     const W = ["日", "一", "二", "三", "四", "五", "六"];
     const d = new Date();
     if (initial && initial > now()) d.setTime(initial);
-    else { d.setHours(d.getHours() + 1); d.setMinutes(Math.floor(d.getMinutes() / 5) * 5); }
+    else { d.setHours(d.getHours() + 1); d.setMinutes(0); }
     d.setSeconds(0, 0);
     const wrap = el("div", { class: "modalwrap", style: "z-index:45" });
-    const box = el("div", { class: "modal", style: "text-align:left;max-width:360px", role: "dialog", "aria-label": "提醒時間" });
+    const box = el("div", { class: "modal pickdue", style: "text-align:left;max-width:380px", role: "dialog", "aria-label": "提醒時間" });
     const close = v => { wrap.remove(); resolve(v); };
     const startOf = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
     const dayLabel = () => {
       const diff = Math.round((startOf(d) - startOf(new Date())) / 86400000);
       return (["今天 ", "明天 ", "後天 "][diff] || "") + `${d.getMonth() + 1}/${d.getDate()}（${W[d.getDay()]}）`;
     };
-    const keepFuture = () => { const t0 = startOf(new Date()); while (startOf(d) < t0) d.setDate(d.getDate() + 1); };
-    const dateT = el("div", { style: "flex:1;text-align:center;font-size:16px" });
-    const hourT = el("div", { style: "flex:1;text-align:center;font-size:22px" });
-    const minT = el("div", { style: "flex:1;text-align:center;font-size:22px" });
     const sum = el("div", { style: "text-align:center;margin:10px 0 6px;font-size:14px", "aria-live": "polite" });
+
+    // 快速選擇：點了可以滑動選數字，選中的會亮框
+    const Q = [
+      { v: 30, items: numRange(1, 59, n => n + " 分鐘後"), label: n => n + " 分鐘後", apply: n => { d.setTime(now() + n * 60000); d.setSeconds(0, 0); } },
+      { v: 1, items: numRange(1, 24, n => n + " 小時後"), label: n => n + " 小時後", apply: n => { d.setTime(now() + n * 3600000); d.setSeconds(0, 0); } },
+      { v: 20, items: () => numRange(new Date().getHours() + 1, 23, n => "今天 " + n + " 點"), label: n => "今天 " + n + " 點", apply: n => { const x = new Date(); x.setHours(n, 0, 0, 0); d.setTime(x.getTime()); } },
+      { v: 9, items: numRange(0, 23, n => "明天 " + n + " 點"), label: n => "明天 " + n + " 點", apply: n => { const x = new Date(); x.setDate(x.getDate() + 1); x.setHours(n, 0, 0, 0); d.setTime(x.getTime()); } }
+    ];
+    if (new Date().getHours() >= 20) Q[2].v = Math.min(23, new Date().getHours() + 1);
+    let selQ = -1;
+    const chips = Q.map((q, i) => {
+      const b = el("button", { class: "btn qchip", onclick: async () => {
+        const items = typeof q.items === "function" ? q.items() : q.items;
+        if (!items.length) { toast("今天已經沒有整點了，用「明天」吧"); return; }
+        if (!items.some(it => it.v === q.v)) q.v = items[0].v;
+        const r = await wheelPick("⏰ " + ["幾分鐘後？", "幾小時後？", "今天幾點？", "明天幾點？"][i], [{ items, value: q.v }]);
+        if (!r) return;
+        q.v = r[0]; q.apply(q.v); selQ = i; viewMonth = new Date(d.getFullYear(), d.getMonth(), 1); refresh();
+      } });
+      return b;
+    });
+    if (new Date().getHours() >= 23) chips[2].disabled = true;
+
+    // 月曆：左右換月、回到今天、點日子
+    let viewMonth = new Date(d.getFullYear(), d.getMonth(), 1);
+    const cal = el("div", { class: "cal" });
+    const renderCal = () => {
+      cal.textContent = "";
+      const today0 = startOf(new Date());
+      const y = viewMonth.getFullYear(), m = viewMonth.getMonth();
+      const atThisMonth = y === new Date().getFullYear() && m === new Date().getMonth();
+      const nav = (t, lab, fn, dis) => el("button", { class: "btn small", "aria-label": lab, disabled: dis, style: "min-width:44px;color:var(--y);background:var(--header);border:0", text: t, onclick: () => { fn(); renderCal(); } });
+      cal.append(el("div", { class: "calhead" },
+        nav("‹", "上個月", () => viewMonth.setMonth(m - 1), atThisMonth),
+        el("div", { class: "m", text: `${y} 年 ${m + 1} 月` }),
+        nav("›", "下個月", () => viewMonth.setMonth(m + 1)),
+        el("button", { class: "btn small", style: "background:var(--header);border:0", text: "回到今天", onclick: () => {
+          viewMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+          const x = new Date(); d.setFullYear(x.getFullYear(), x.getMonth(), x.getDate()); selQ = -1; refresh();
+        } })));
+      const g = el("div", { class: "calgrid" }, ...W.map(w => el("div", { class: "w", text: w })));
+      const first = new Date(y, m, 1).getDay(), days = new Date(y, m + 1, 0).getDate();
+      for (let i = 0; i < first; i++) g.append(el("span"));
+      for (let day = 1; day <= days; day++) {
+        const t = new Date(y, m, day).getTime();
+        const cls = (t === today0 ? "today " : "") + (t === startOf(d) ? "sel" : "");
+        g.append(el("button", { class: cls, disabled: t < today0, "aria-label": `${m + 1} 月 ${day} 日`, text: String(day), onclick: () => {
+          d.setFullYear(y, m, day); selQ = -1; refresh();
+        } }));
+      }
+      cal.append(g);
+    };
+
+    // 時間：點了用滾輪選時、分
+    const timeBtn = el("button", { class: "btn timebtn", "aria-label": "選擇時間", onclick: async () => {
+      const r = await wheelPick("🕘 幾點幾分？", [{ items: numRange(0, 23, p2), value: d.getHours() }, { items: numRange(0, 59, p2), value: d.getMinutes() }]);
+      if (!r) return;
+      d.setHours(r[0], r[1], 0, 0); selQ = -1; refresh();
+    } });
+
     const refresh = () => {
-      dateT.textContent = dayLabel();
-      hourT.textContent = String(d.getHours()).padStart(2, "0");
-      minT.textContent = String(d.getMinutes()).padStart(2, "0");
+      chips.forEach((b, i) => { b.textContent = Q[i].label(Q[i].v); b.classList.toggle("sel", i === selQ); });
+      timeBtn.textContent = `${p2(d.getHours())} : ${p2(d.getMinutes())}`;
+      renderCal();
       const past = d.getTime() <= now();
-      sum.textContent = past ? "⚠ 這個時間已經過了，請往後調" : `提醒：${dayLabel()} ${hourT.textContent}:${minT.textContent}`;
+      sum.textContent = past ? "⚠ 這個時間已經過了，請往後調" : `提醒：${dayLabel()} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
       sum.style.color = past ? "var(--danger)" : "var(--y)";
     };
-    const step = (t, fn, label) => el("button", { class: "btn", "aria-label": label, style: "min-width:44px;min-height:44px;padding:0;color:var(--y);background:var(--header);border:0", text: t, onclick: () => { fn(); refresh(); } });
-    const chip = (t, fn) => el("button", { class: "btn", style: "flex:1;min-height:40px;font-size:14px;background:var(--field)", text: t, onclick: () => { fn(); refresh(); } });
-    const fromNow = m => { d.setTime(now() + m * 60000); d.setSeconds(0, 0); };
-    const at = (off, h, mi) => { const x = new Date(); x.setDate(x.getDate() + off); x.setHours(h, mi, 0, 0); d.setTime(x.getTime()); };
-    const night = new Date().getHours() < 20;
     const row = (...k) => el("div", { style: "display:flex;gap:6px;align-items:center;margin:4px 0" }, ...k);
     box.append(
       el("div", { style: "color:var(--y);font-size:17px", text: "⏰ 提醒時間" }),
-      el("div", { class: "note", style: "margin-top:8px", text: "快速選擇" }),
-      row(chip("30 分鐘後", () => fromNow(30)), chip("1 小時後", () => fromNow(60))),
-      row(chip(night ? "今晚 8 點" : "明晚 8 點", () => at(night ? 0 : 1, 20, 0)), chip("明早 9 點", () => at(1, 9, 0))),
-      el("div", { class: "note", style: "margin-top:10px", text: "自訂" }),
-      row(step("‹", () => { d.setDate(d.getDate() - 1); keepFuture(); }, "前一天"), dateT, step("›", () => d.setDate(d.getDate() + 1), "後一天")),
-      row(step("－", () => { d.setHours(d.getHours() - 1); keepFuture(); }, "少一小時"), hourT, step("＋", () => d.setHours(d.getHours() + 1), "多一小時"),
-        el("div", { style: "color:var(--sub);font-size:22px", text: ":" }),
-        step("－", () => { d.setMinutes(d.getMinutes() - 5); keepFuture(); }, "少五分鐘"), minT, step("＋", () => d.setMinutes(d.getMinutes() + 5), "多五分鐘")),
+      el("div", { class: "note", style: "margin-top:8px", text: "快速選擇（點了可以滑動改數字）" }),
+      row(chips[0], chips[1]), row(chips[2], chips[3]),
+      el("div", { class: "note", style: "margin-top:10px", text: "自訂日期與時間" }),
+      cal,
+      row(timeBtn),
       sum,
       row(el("button", { class: "btn", style: "flex:1", text: "取消", onclick: () => close(undefined) }),
         el("button", { class: "btn", style: "flex:1", text: "不提醒", onclick: () => close(null) }),
@@ -863,6 +938,108 @@ function pickDue(initial) {
     document.body.append(wrap);
     refresh();
   });
+}
+
+// ================= 待辦清單泡泡（點上方「待辦」叫出來） =================
+// 版本更新記錄（新的放最上面）
+const CHANGELOG = [
+  ["1.3.0", [
+    "提醒時間加入月曆，可以左右換月、一鍵回到今天，直接點日子",
+    "快速選擇可以滑動改數字（幾分鐘後、幾小時後、今天幾點、明天幾點），選中的會亮框",
+    "時間改成滑動選擇，一分鐘一格",
+    "生日改用 App 風格的滑動選擇",
+    "小抄裡寫好內容再設時間，按確定就直接加進待辦",
+    "點上方「待辦」會叫小夥伴列出整份清單，可以直接完成、刪除，點了能編輯",
+    "可以設定待辦清單列出一天、三天、一週內或全部",
+    "點小夥伴只會聊天，待辦改從上方看",
+    "上方新增台詞聲音開關 🔊",
+    "Android：懸浮權限被系統鎖住時，有解鎖教學"]],
+  ["1.2.7", ["預設雷虎換成五種表情（待機、講話、睡覺、休眠、拖曳）"]],
+  ["1.2.6", ["修正官方造型有時抓不到", "普通拖曳模式滑得更短", "生日說明更新"]],
+  ["1.2.5", ["預設小夥伴換成雷虎頭像"]],
+  ["1.2.4", ["App 圖示換成雷虎頭像"]],
+  ["更早", ["待辦與提醒、捷徑、拖曳甩動、五種狀態、官方造型、開台通知、生日與節日台詞、隱藏台詞、陪伴天數、台詞配音、備份與還原"]]
+];
+const TODO_RANGES = [["一天內", 1], ["三天內", 3], ["一週內", 7], ["全部", 0]];
+const todoBubble = {
+  el: $("todoBubble"), visible: false, _t: 0,
+  show() {
+    const box = this.el; box.textContent = "";
+    const [rName, rDays] = TODO_RANGES[S.todoRange] || TODO_RANGES[3];
+    const limit = rDays ? now() + rDays * 86400000 : Infinity;
+    const all = pendingTodos();
+    const list = all.filter(t => !t.due || t.due <= limit);
+    const later = all.length - list.length;
+    box.append(el("div", { class: "tbh" },
+      el("span", { class: "t", text: `📋 待辦（${rName}：${list.length}）` }),
+      el("button", { "aria-label": "關閉", text: "✕", onclick: () => this.hide() })));
+    const lst = el("div", { class: "tblist" });
+    if (!list.length) lst.append(el("div", { class: "more", text: all.length ? "這段時間內沒有待辦 ✔" : "沒有待辦，好棒！" }));
+    for (const t of list) {
+      const late = t.due && t.due < now();
+      lst.append(el("div", { class: "ti" },
+        el("div", { class: "tx", role: "button", "aria-label": "編輯「" + t.text + "」", onclick: () => editTodo(t.id) },
+          el("div", { text: t.text }),
+          t.due ? el("div", { class: "s" + (late ? " late" : ""), text: (late ? "⚠ 已過期 " : "⏰ ") + fmtTime(t.due) }) : null),
+        el("button", { class: "ok", "aria-label": "完成「" + t.text + "」", text: "✓", onclick: () => {
+          S.todos = S.todos.map(x => x.id === t.id ? { ...x, done: true } : x);
+          refreshIndicators(); this.show(); pet.bounce();
+        } }),
+        el("button", { "aria-label": "刪除「" + t.text + "」", text: "🗑", onclick: () => {
+          S.todos = S.todos.filter(x => x.id !== t.id); refreshIndicators(); this.show();
+        } })));
+    }
+    box.append(lst);
+    if (later) box.append(el("div", { class: "more", text: `還有 ${later} 件在更後面（設定可改顯示範圍）` }));
+    box.hidden = false; this.visible = true;
+    bubble.hide();
+    this.follow(); this.arm();
+  },
+  arm() { clearTimeout(this._t); this._t = setTimeout(() => this.hide(), 20000); },
+  hide() { this.el.hidden = true; this.visible = false; clearTimeout(this._t); },
+  follow() {
+    if (!this.visible) return;
+    const b = this.el, bw = b.offsetWidth, bh = b.offsetHeight, W = stage.clientWidth, H = stage.clientHeight;
+    const top = $("topbar").getBoundingClientRect().bottom + 6;
+    const left = pet.x + pet.size / 2 < W / 2;
+    let x = left ? pet.x + pet.size * 0.6 : pet.x + pet.size * 0.4 - bw;
+    x = clamp(x, 6, W - bw - 6);
+    let y = pet.y - bh - 4;
+    if (y < top) y = pet.y + pet.size + 4;
+    if (y + bh > H - 8) y = Math.max(top, H - bh - 8);
+    b.style.left = x + "px"; b.style.top = y + "px";
+  }
+};
+todoBubble.el.addEventListener("pointerdown", e => { e.stopPropagation(); todoBubble.arm(); });
+todoBubble.el.addEventListener("scroll", () => todoBubble.arm(), true);
+
+// 編輯一件待辦：改內容、改提醒、刪除
+async function editTodo(id) {
+  const t = S.todos.find(x => x.id === id); if (!t) return;
+  todoBubble.arm();
+  let due = t.due || null;
+  const wrap = el("div", { class: "modalwrap", style: "z-index:44" });
+  const box = el("div", { class: "modal", style: "text-align:left;max-width:360px", role: "dialog", "aria-label": "編輯待辦" });
+  const input = el("input", { type: "text", value: t.text, "aria-label": "待辦內容" });
+  const dueT = el("div", { style: "flex:1;font-size:14px" });
+  const show = () => { const late = due && due <= now(); dueT.textContent = due ? (late ? "⚠ 已過期 " : "⏰ ") + fmtTime(due) : "沒有提醒"; dueT.style.color = late ? "var(--danger)" : due ? "var(--y)" : "var(--sub)"; };
+  const close = () => { wrap.remove(); if (todoBubble.visible) todoBubble.show(); };
+  box.append(el("div", { style: "color:var(--y);font-size:17px", text: "✏️ 編輯待辦" }), input,
+    el("div", { style: "display:flex;gap:8px;align-items:center;margin-top:8px" }, dueT,
+      el("button", { class: "btn small", text: "⏰ 改時間", onclick: async () => { const v = await pickDue(due); if (v !== undefined) { due = v; show(); } } })),
+    el("div", { style: "display:flex;gap:8px;margin-top:12px" },
+      el("button", { class: "btn", style: "flex:1;color:var(--danger)", text: "刪除", onclick: () => { S.todos = S.todos.filter(x => x.id !== id); refreshIndicators(); close(); } }),
+      el("button", { class: "btn", style: "flex:1", text: "取消", onclick: close }),
+      el("button", { class: "btn primary", style: "flex:1", text: "儲存", onclick: () => {
+        const tx = input.value.trim(); if (!tx) { toast("內容不能是空的"); return; }
+        if (due && due <= now() && due !== t.due) { toast("提醒時間已經過了，請重選"); return; }
+        S.todos = S.todos.map(x => x.id === id ? { ...x, text: tx, due, notified: due === t.due ? x.notified : false } : x);
+        refreshIndicators(); close(); toast("改好了！");
+      } })));
+  show();
+  wrap.append(box);
+  wrap.addEventListener("click", e => { if (e.target === wrap) close(); });
+  document.body.append(wrap);
 }
 
 // ================= 點兩下的選單 =================
@@ -899,7 +1076,10 @@ function openPanel() {
   p.append(el("div", { style: "display:flex;gap:8px" }, input,
     el("button", { class: "btn", "aria-label": "設提醒時間", text: "⏰", onclick: async () => {
       const v = await pickDue(panelDraft.due);
-      if (v !== undefined) { panelDraft.due = v; openPanel(); }
+      if (v === undefined) return;
+      panelDraft.due = v;
+      if (input.value.trim()) add();   // 有寫內容就直接加進待辦
+      else openPanel();
     } }),
     el("button", { class: "btn", "aria-label": "新增", text: "＋", onclick: add })));
   if (panelDraft.due) p.append(el("div", { style: "display:flex;align-items:center;margin-top:4px" },
@@ -951,7 +1131,18 @@ function todoRow(t, rerender) {
 // ================= 設定頁 =================
 function openSettings() { renderSettings(); $("settings").hidden = false; }
 function closeSettings() { $("settings").hidden = true; refreshIndicators(); }
-$("openSettings").addEventListener("click", openSettings);
+$("openSettings").addEventListener("click", () => { todoBubble.hide(); openSettings(); });
+$("todoChip").addEventListener("click", () => { pet.touched(); if (todoBubble.visible) todoBubble.hide(); else todoBubble.show(); });
+function renderVoiceBtn() {
+  const b = $("voiceBtn"); b.textContent = S.voiceOn ? "🔊" : "🔇";
+  b.setAttribute("aria-label", S.voiceOn ? "台詞聲音：開（點一下關掉）" : "台詞聲音：關（點一下打開）");
+}
+$("voiceBtn").addEventListener("click", () => {
+  store.set("voiceOn", !S.voiceOn); if (S.voiceOn) voice.unlock();
+  renderVoiceBtn(); toast(S.voiceOn ? "🔊 台詞聲音打開了" : "🔇 台詞聲音關掉了");
+});
+stage.addEventListener("pointerdown", e => { if (todoBubble.visible && !todoBubble.el.contains(e.target) && e.target !== $("todoChip")) todoBubble.hide(); });
+renderVoiceBtn();
 $("closeSettings").addEventListener("click", closeSettings);
 
 const card = (title, ...kids) => el("section", { class: "card" }, el("h2", { text: title }), ...kids);
@@ -990,7 +1181,7 @@ function renderSettings() {
 
   // 待辦
   const tIn = el("input", { type: "text", placeholder: "要做什麼？" });
-  let pendingDue = null;
+  let pendingDue = null, addBtn;
   const dueText = el("span", { style: "flex:1;color:var(--sub)", text: "不提醒" });
   const dueClear = el("button", { class: "linkbtn", style: "white-space:nowrap", hidden: true, text: "✕ 不提醒" });
   const setPending = v => { pendingDue = v; dueText.textContent = v ? "⏰ " + fmtTime(v) : "不提醒"; dueText.style.color = v ? "var(--y)" : "var(--sub)"; dueClear.hidden = !v; };
@@ -1005,13 +1196,17 @@ function renderSettings() {
   renderTodos();
   body.append(card("待辦清單", tIn,
     el("div", { style: "display:flex;gap:8px;align-items:center;margin-top:8px" }, dueText, dueClear),
-    el("button", { class: "btn full", text: "⏰ 設提醒時間", onclick: async () => { const v = await pickDue(pendingDue); if (v !== undefined) setPending(v); } }),
-    el("button", { class: "btn primary full", text: "新增", onclick: () => {
+    el("button", { class: "btn full", text: "⏰ 設提醒時間", onclick: async () => {
+      const v = await pickDue(pendingDue); if (v === undefined) return;
+      setPending(v);
+      if (tIn.value.trim()) addBtn.click();   // 有寫內容就直接加進待辦
+    } }),
+    addBtn = el("button", { class: "btn primary full", text: "新增", onclick: () => {
       const t = tIn.value.trim(); if (!t) { toast("先輸入要做什麼"); return; }
       const due = pendingDue;
       if (due && due <= now()) { toast("提醒時間已經過了，請重選"); return; }
       S.todos = [...S.todos, { id: now(), text: t, done: false, due }];
-      tIn.value = ""; setPending(null); renderTodos(); bubble.show(due ? "收到！時間到我會提醒你" : "收到！記下來了", 2000);
+      tIn.value = ""; setPending(null); renderTodos(); refreshIndicators(); bubble.show(due ? "收到！時間到我會提醒你" : "收到！記下來了", 2000);
     } }), el("div", { style: "margin-top:8px" }, tList)));
 
   // 捷徑
@@ -1046,15 +1241,18 @@ function renderSettings() {
     } }), el("div", { style: "margin-top:8px" }, lList)));
 
   // 點一下
-  body.append(card("點一下要顯示什麼",
-    radios("tapMode", ["台詞＋提醒事項（輪流）", "只顯示提醒事項", "只顯示台詞"], S.tapMode, i => store.set("tapMode", i)),
+  body.append(card("待辦提醒",
+    el("p", { class: "note", text: "點小夥伴只會聊天；點上方的「待辦」會叫小夥伴列出待辦清單。" }),
+    el("h4", { text: "待辦清單要列出多久之內的" }),
+    radios("todoRange", TODO_RANGES.map(r => r[0] === "全部" ? "全部" : r[0] + "要做的"), S.todoRange, i => store.set("todoRange", i)),
+    el("p", { class: "note", text: "沒設提醒時間的待辦、已經過期的待辦一定會列出來。" }),
     el("h4", { text: "提醒事項的顯示方式" }),
     radios("remindStyle", ["顯示文字（事項內容、時間）", "只用驚嘆號 ❗（小夥伴頭上掛紅色標記）"], S.remindStyle, i => { store.set("remindStyle", i); refreshIndicators(); }),
-    el("p", { class: "note", text: "選驚嘆號時，事項內容只在點兩下的選單裡看得到。" })));
+    el("p", { class: "note", text: "選驚嘆號時，上方和小夥伴頭上只顯示 ❗，點上方的 ❗ 一樣看得到清單。" })));
 
   // 台詞
   const sw = el("input", { type: "checkbox", checked: S.voiceOn });
-  sw.addEventListener("change", () => { store.set("voiceOn", sw.checked); if (sw.checked) voice.unlock(); });
+  sw.addEventListener("change", () => { store.set("voiceOn", sw.checked); if (sw.checked) voice.unlock(); renderVoiceBtn(); });
   body.append(card("台詞設定",
     el("p", { class: "note", text: "勾選要讓小夥伴說哪些台詞：" }),
     ...CATS.map(c => {
@@ -1065,7 +1263,7 @@ function renderSettings() {
     el("label", { class: "opt", style: "border-top:1px solid var(--border);margin-top:6px;padding-top:12px" },
       el("span", { class: "grow", text: "台詞聲音（有配音的台詞會播出聲音）" }),
       el("span", { class: "switch" }, sw, el("span"))),
-    el("p", { class: "note", text: "iPhone 請把側邊的靜音開關關掉，才聽得到聲音。" })));
+    el("p", { class: "note", text: "主畫面上方的 🔊／🔇 也能直接開關。iPhone 請把側邊的靜音開關關掉，才聽得到聲音。" })));
 
   // 開台通知
   const tw = el("input", { type: "checkbox", checked: S.twitchOn });
@@ -1077,16 +1275,18 @@ function renderSettings() {
 
   // 生日
   const b = S.birthday;
-  const mSel = el("select", { "aria-label": "月" }, ...Array.from({ length: 12 }, (_, i) => el("option", { value: String(i + 1), text: (i + 1) + " 月" })));
-  const dSel = el("select", { "aria-label": "日" });
-  const fillDays = () => { const max = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][+mSel.value - 1]; const cur = +dSel.value || 1; dSel.textContent = ""; for (let i = 1; i <= max; i++) dSel.append(el("option", { value: String(i), text: i + " 日" })); dSel.value = String(Math.min(cur, max)); };
-  mSel.value = String(b ? b.m : 1); fillDays(); dSel.value = String(b ? b.d : 1);
-  mSel.addEventListener("change", fillDays);
+  const DAYS_IN = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  const pickBirthday = async () => {
+    const cur = b || { m: 1, d: 1 };
+    const r = await wheelPick("🎂 你的生日", [{ items: numRange(1, 12, n => n + " 月"), value: cur.m }, { items: numRange(1, 31, n => n + " 日"), value: cur.d }], "只需要月份和日期");
+    if (!r) return;
+    const m = r[0], d = Math.min(r[1], DAYS_IN[r[0] - 1]);
+    store.set("birthday", { m, d }); store.set("bdayGreet", ""); renderSettings(); toast(`生日設定好了：${m} 月 ${d} 日`);
+  };
   body.append(card("生日（選填）",
     el("p", { text: b ? `🎂 你的生日：${b.m} 月 ${b.d} 日` : "設定可能會有驚喜" }),
-    el("div", { class: "btnrow" }, mSel, dSel),
     el("div", { class: "btnrow" },
-      el("button", { class: "btn" + (b ? "" : " primary"), text: b ? "修改" : "設定生日", onclick: () => { store.set("birthday", { m: +mSel.value, d: +dSel.value }); store.set("bdayGreet", ""); renderSettings(); toast("生日設定好了！"); } }),
+      el("button", { class: "btn" + (b ? "" : " primary"), text: b ? "修改" : "設定生日", onclick: pickBirthday }),
       b ? el("button", { class: "btn", text: "不提供了", onclick: () => { store.set("birthday", null); renderSettings(); } }) : null)));
 
   // 陪伴紀錄
@@ -1179,6 +1379,8 @@ function renderSettings() {
     el("p", { class: "note", text: "Android 手機可以安裝 App 版：小夥伴會浮在所有 App 上面，捷徑也能直接開手機裡的 App。" }),
     el("a", { class: "btn full", href: "download/", target: "_blank", rel: "noopener", style: "text-decoration:none", text: "前往 Android 版下載頁" })));
 
+  body.append(card("版本更新記錄", el("div", { class: "changelog" }, ...CHANGELOG.map(([v, items]) =>
+    el("div", {}, el("h5", { text: v === "更早" ? v : "v" + v }), el("ul", {}, ...items.map(i => el("li", { text: i }))))))));
   body.append(el("footer", { class: "credit", text: "製作人 肯茲\n問題回報／功能建議：leihustore@gmail.com" }));
 }
 
@@ -1191,7 +1393,7 @@ async function exportBackup() {
   const data = {
     app: "LeihuPet", format: 1, from: "web", exportedAt: now(),
     todos: S.todos, links: S.links,
-    settings: { tapMode: S.tapMode, remindStyle: S.remindStyle, dragMode: S.dragMode, voiceOn: S.voiceOn, size: S.size, twitchOn: S.twitchOn, cats, birthday: S.birthday || undefined },
+    settings: { todoRange: S.todoRange, remindStyle: S.remindStyle, dragMode: S.dragMode, voiceOn: S.voiceOn, size: S.size, twitchOn: S.twitchOn, cats, birthday: S.birthday || undefined },
     stats: S.stats, unlocked: store.get("unlockedSeen", []), images
   };
   const a = el("a", { href: URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" })), download: `小夥伴備份-${dayKey().replace(/-/g, "")}.json` });
@@ -1206,7 +1408,8 @@ async function importBackup(text) {
   if (Array.isArray(o.links)) { store.set("links", o.links.slice(0, 12)); done.push("捷徑"); }
   const st = o.settings;
   if (st) {
-    for (const [k, key] of [["tapMode", "tapMode"], ["remindStyle", "remindStyle"], ["dragMode", "dragMode"], ["voiceOn", "voiceOn"], ["twitchOn", "twitchOn"]]) if (k in st) store.set(key, st[k]);
+    if ("voiceOn" in st) setTimeout(renderVoiceBtn);
+    for (const [k, key] of [["todoRange", "todoRange"], ["remindStyle", "remindStyle"], ["dragMode", "dragMode"], ["voiceOn", "voiceOn"], ["twitchOn", "twitchOn"]]) if (k in st) store.set(key, st[k]);
     if (st.size) store.set("size", Math.max(64, Math.min(200, st.size)));
     if (st.cats) for (const c of CATS) if (c.key in st.cats) store.set("cat_" + c.key, !!st.cats[c.key]);
     store.set("birthday", st.birthday && st.birthday.m ? { m: st.birthday.m, d: st.birthday.d } : null);
@@ -1248,9 +1451,9 @@ async function acceptImage(file, st) {
 function greeting() {
   const h = new Date().getHours();
   const base = h >= 5 && h <= 10 ? "早安！雷虎上班囉" : h <= 13 && h >= 11 ? "午安～吃飯了沒？" : h >= 14 && h <= 17 ? "下午好，再撐一下！" : h >= 18 && h <= 23 ? "晚上好！今晚要開台嗎？" : "這麼晚還不睡？";
-  const n = pendingTodos().length, mode = S.tapMode;
-  const rem = n === 0 || mode === 2 ? null : S.remindStyle === 1 ? "❗" : `你還有 ${n} 件事沒做喔`;
-  return mode === 1 ? rem : rem ? base + "\n" + rem : base;
+  const n = pendingTodos().length;
+  const rem = n === 0 ? null : S.remindStyle === 1 ? "❗" : `你還有 ${n} 件事沒做喔`;
+  return rem ? base + "\n" + rem : base;
 }
 
 function init() {
