@@ -1,5 +1,5 @@
 /* 發電小夥伴：離線快取。改版時把 VERSION 加 1 */
-const VERSION = "v14";
+const VERSION = "v15";
 const SHELL = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "icons/default/idle.png", "icons/default/talk.png", "icons/default/sleep.png", "icons/default/dormant.png", "icons/default/drag.png", "fonts/swei-meatball.woff2"];
 

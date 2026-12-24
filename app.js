@@ -64,6 +64,15 @@ function toast(msg, ms = 2200) {
   const t = $("toast"); t.textContent = msg; t.hidden = false;
   clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
 }
+// ================= iPhone 捷徑 =================
+const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const shortcutURL = (name, text) => "shortcuts://run-shortcut?name=" + encodeURIComponent(name) + (text != null ? "&input=text&text=" + encodeURIComponent(text) : "");
+// 把待辦交給 iPhone 的「提醒事項」：第一行是內容，第二行是時間（捷徑會拆開來用）
+function sendToIOS(text, due) {
+  const d = new Date(due);
+  const when = `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  location.href = shortcutURL(S.iosShortcut, text + "\n" + when);
+}
 function fmtTime(ms) {
   const d = new Date(ms);
   return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -108,6 +117,8 @@ const S = {
   get todos() { return store.get("todos", []); },
   set todos(v) { store.set("todos", v); refreshIndicators(); },
   get links() { return store.get("links", []); },
+  get iosShortcut() { return store.get("iosShortcut", "小夥伴提醒"); },   // 交給 iPhone 提醒事項用的捷徑名稱
+  get iosAuto() { return store.get("iosAuto", false); },               // 有時間的待辦新增後自動交給 iPhone
   set links(v) { store.set("links", v); },
   get officialLines() { return store.get("officialLines", []); },  // [{t,c,a(音檔 key)}]
   get installedVersion() { return store.get("installedVersion", 0); },
@@ -953,6 +964,9 @@ const CHANGELOG = [
     "可以設定待辦清單列出一天、三天、一週內或全部",
     "點小夥伴只會聊天，待辦改從上方看",
     "上方新增台詞聲音開關 🔊",
+    "iPhone：捷徑可以新增「iPhone 捷徑」，點了直接跑捷徑 App 裡的捷徑",
+    "iPhone：待辦可以交給 iPhone 提醒事項，關掉網頁也會準時通知（要先裝捷徑，設定裡有步驟）",
+    "Android：手機開勿擾或靜音時，語音自動靜音",
     "Android：懸浮權限被系統鎖住時，有解鎖教學"]],
   ["1.2.7", ["預設雷虎換成五種表情（待機、講話、睡覺、休眠、拖曳）"]],
   ["1.2.6", ["修正官方造型有時抓不到", "普通拖曳模式滑得更短", "生日說明更新"]],
@@ -1027,6 +1041,10 @@ async function editTodo(id) {
   box.append(el("div", { style: "color:var(--y);font-size:17px", text: "✏️ 編輯待辦" }), input,
     el("div", { style: "display:flex;gap:8px;align-items:center;margin-top:8px" }, dueT,
       el("button", { class: "btn small", text: "⏰ 改時間", onclick: async () => { const v = await pickDue(due); if (v !== undefined) { due = v; show(); } } })),
+    IS_IOS ? el("button", { class: "btn full", text: "📲 交給 iPhone 提醒事項", onclick: () => {
+      if (!due || due <= now()) { toast("先設一個還沒到的提醒時間"); return; }
+      sendToIOS(input.value.trim() || t.text, due);
+    } }) : null,
     el("div", { style: "display:flex;gap:8px;margin-top:12px" },
       el("button", { class: "btn", style: "flex:1;color:var(--danger)", text: "刪除", onclick: () => { S.todos = S.todos.filter(x => x.id !== id); refreshIndicators(); close(); } }),
       el("button", { class: "btn", style: "flex:1", text: "取消", onclick: close }),
@@ -1045,6 +1063,7 @@ async function editTodo(id) {
 // ================= 點兩下的選單 =================
 function linkIcon(url) {
   const ic = el("span", { class: "ic" });
+  if (/^shortcuts:/i.test(url)) { ic.textContent = "🧩"; return ic; }
   try {
     const host = new URL(url).hostname;
     const im = el("img", { alt: "", src: "https://www.google.com/s2/favicons?sz=64&domain=" + host });
@@ -1069,6 +1088,7 @@ function openPanel() {
     const due = panelDraft.due;
     if (due && due <= now()) { bubble.show("提醒時間已經過了，重選一下吧", 2500); return; }
     S.todos = [...S.todos, { id: now(), text: t, done: false, due: due || null }];
+    if (due && S.iosAuto) sendToIOS(t, due);
     panelDraft.text = ""; panelDraft.due = null;
     openPanel(); bubble.show(due ? "收到！時間到我會提醒你" : "收到！記下來了", 2000);
   };
@@ -1094,7 +1114,7 @@ function openPanel() {
   if (!links.length) p.append(el("p", { class: "note", text: "還沒有捷徑，到「⚙ 編輯」新增" }));
   else {
     const grid = el("div", { class: "apps" });
-    for (const l of links) grid.append(el("a", { class: "app", href: l.url, target: "_blank", rel: "noopener", onclick: () => closePanel() },
+    for (const l of links) grid.append(el("a", { class: "app", href: l.url, target: /^https?:/i.test(l.url) ? "_blank" : "_self", rel: "noopener", onclick: () => closePanel() },
       linkIcon(l.url), el("span", { class: "nm", text: l.name })));
     p.append(grid);
   }
@@ -1206,6 +1226,7 @@ function renderSettings() {
       const due = pendingDue;
       if (due && due <= now()) { toast("提醒時間已經過了，請重選"); return; }
       S.todos = [...S.todos, { id: now(), text: t, done: false, due }];
+      if (due && S.iosAuto) sendToIOS(t, due);
       tIn.value = ""; setPending(null); renderTodos(); refreshIndicators(); bubble.show(due ? "收到！時間到我會提醒你" : "收到！記下來了", 2000);
     } }), el("div", { style: "margin-top:8px" }, tList)));
 
@@ -1213,6 +1234,7 @@ function renderSettings() {
   const lName = el("input", { type: "text", placeholder: "名稱（例如：我的頻道）" });
   const lUrl = el("input", { type: "url", placeholder: "網址（https://…）", style: "margin-top:8px" });
   const lList = el("div");
+  const scName = el("input", { type: "text", placeholder: "捷徑名稱（例如：開台準備）" });
   const renderLinks = () => {
     lList.textContent = "";
     const links = S.links;
@@ -1238,7 +1260,40 @@ function renderSettings() {
     el("button", { class: "btn full", text: "＋ 新增捷徑", onclick: () => {
       const u = lUrl.value.trim(); if (!u) { toast("請輸入網址"); return; }
       addLink(lName.value.trim(), u); lName.value = ""; lUrl.value = "";
-    } }), el("div", { style: "margin-top:8px" }, lList)));
+    } }),
+    el("h4", { text: "🧩 iPhone 捷徑" }),
+    el("p", { class: "note", text: "填「捷徑」App 裡的捷徑名稱（要一字不差），點了就會跑那個捷徑，可以用來開 App、切換專注模式等等。只有 iPhone／iPad 能用，執行時會跳到捷徑 App。" }),
+    scName,
+    el("button", { class: "btn full", text: "＋ 新增 iPhone 捷徑", onclick: () => {
+      const n = scName.value.trim(); if (!n) { toast("請輸入捷徑名稱"); return; }
+      addLink("🧩 " + n, shortcutURL(n)); scName.value = "";
+    } }),
+    el("div", { style: "margin-top:8px" }, lList)));
+
+  // 交給 iPhone 提醒事項
+  const iosName = el("input", { type: "text", value: S.iosShortcut, "aria-label": "捷徑名稱" });
+  iosName.addEventListener("change", () => { store.set("iosShortcut", iosName.value.trim() || "小夥伴提醒"); iosName.value = S.iosShortcut; });
+  const iosSw = el("input", { type: "checkbox", checked: S.iosAuto });
+  iosSw.addEventListener("change", () => store.set("iosAuto", iosSw.checked));
+  const step = t => el("li", { text: t });
+  body.append(card("交給 iPhone 提醒事項",
+    el("p", { class: "note", text: "網頁版要開著才會響。交給 iPhone 內建的「提醒事項」，關掉網頁也會準時通知。需要先在 iPhone 裝一個捷徑（只要做一次）。" }),
+    el("label", { class: "opt" }, el("span", { class: "grow", text: "有提醒時間的待辦，新增後自動交給 iPhone" }), el("span", { class: "switch" }, iosSw, el("span"))),
+    el("p", { class: "note", text: "沒開的話，也可以點上方「待辦」→ 點一件 →「📲 交給 iPhone 提醒事項」手動送。" }),
+    el("h4", { text: "捷徑名稱" }), iosName,
+    el("button", { class: "btn full", text: "試跑一次（送一件測試提醒）", onclick: () => sendToIOS("小夥伴測試提醒", now() + 10 * 60000) }),
+    el("details", { style: "margin-top:10px" },
+      el("summary", { style: "cursor:pointer;color:var(--y)", text: "怎麼做這個捷徑？（點我看步驟）" }),
+      el("ol", { style: "padding-left:20px;color:var(--sub);font-size:14px" },
+        step("打開「捷徑」App，按右上角 ＋ 新增捷徑，把名稱改成上面的捷徑名稱（預設「小夥伴提醒」）。"),
+        step("加入動作「分割文字」：要分割的文字選「捷徑輸入」，分割方式選「新行」。"),
+        step("加入動作「從列表取得項目」，選「第一個項目」（這是待辦內容）。"),
+        step("再加入一個「從列表取得項目」，對象選「分割的文字」，選「最後一個項目」（這是時間）。"),
+        step("加入動作「從輸入取得日期」，輸入選上一步的項目。"),
+        step("加入動作「加入新提醒事項」：標題選第 3 步的項目，打開「提醒我」→「在某個日期／時間」，時間選第 5 步的日期。"),
+        step("如果捷徑問「要接收什麼輸入」，選「文字」。做好後回來按「試跑一次」，提醒事項 App 裡出現「小夥伴測試提醒」就成功了。"),
+        step("想分享給大家：在捷徑上長按 → 分享 → 拷貝 iCloud 連結。")),
+      el("p", { class: "note", text: "想改成加到行事曆：把第 6 步換成「加入新行事曆事件」，開始時間選第 5 步的日期。" }))));
 
   // 點一下
   body.append(card("待辦提醒",
