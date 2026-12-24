@@ -1,6 +1,6 @@
 {
- "versionCode": 15,
- "versionName": "1.3.4",
+ "versionCode": 16,
+ "versionName": "1.3.5",
  "url": "https://leihutw.github.io/LeihuPet-web/download/",
- "notes": "新增字型選擇：獅尾肉丸／肉丸粗體／牙膏圓體"
+ "notes": "修正換字型後選項圓點消失；設定顯示 App 與台詞版本"
 }

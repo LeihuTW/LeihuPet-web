@@ -89,6 +89,7 @@ button { font: inherit; color: inherit; }
   padding: calc(var(--sat) + 10px) 16px 12px 6px; background: var(--header); border-bottom: 3px solid var(--y); }
 .pagetitle { font-size: 22px; }
 .pagestatus { color: var(--y); font-size: 14px; }
+.pagever { margin-left: auto; align-self: flex-start; padding: 6px 8px 0 0; color: var(--sub); font-size: 13px; white-space: nowrap; }
 #settingsBody { max-width: 640px; margin: 0 auto; padding: 4px 14px calc(var(--sab) + 32px); }
 .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 14px 16px 16px; margin-top: 14px; }
 .card > h2 { margin: 0 0 8px; font-size: 17px; font-weight: normal; color: var(--y); }

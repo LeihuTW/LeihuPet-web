@@ -956,6 +956,7 @@ function pickDue(initial) {
 // ================= 待辦清單泡泡（點上方「待辦」叫出來） =================
 // 版本更新記錄（新的放最上面）
 const CHANGELOG = [
+  ["1.3.5", ["Android：修正換字型後，選項的圓點消失", "設定右上角顯示目前的版本", "內容更新顯示目前的台詞版本"]],
   ["1.3.4", ["新增字型選擇：獅尾肉丸／獅尾肉丸粗體／獅尾牙膏圓體（設定裡的「字型」）"]],
   ["1.3.3", ["更新內容的通知只顯示新增幾句台詞，不再先透露台詞內容"]],
   ["1.3.1", [
@@ -1254,6 +1255,7 @@ function radios(name, options, value, onPick) {
 const isStandalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 
 function renderSettings() {
+  $("appVer").textContent = "v" + CHANGELOG[0][0];
   const body = $("settingsBody"); body.textContent = "";
   $("settingsStatus").textContent = "🟢 小夥伴正在畫面上";
 
@@ -1273,7 +1275,7 @@ function renderSettings() {
   // 內容更新
   const v = S.installedVersion;
   body.append(card("內容更新",
-    el("p", { text: v ? "目前內容：" + new Date(v).toLocaleString("zh-TW", { hour12: false }) + " 版" : "目前內容：內建版本" }),
+    el("p", { text: v ? "目前的台詞版本：" + new Date(v).toLocaleString("zh-TW", { hour12: false }) + " 版" : "目前的台詞版本：內建版本" }),
     hasUpdate() ? el("p", { style: "color:var(--y)", text: "🎁 有新內容！按下更新看看多了什麼" }) : null,
     el("button", { class: "btn full" + (hasUpdate() ? " primary" : ""), text: updating ? "更新中…" : "更新", onclick: runUpdate })));
 
