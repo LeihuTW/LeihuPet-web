@@ -3,6 +3,20 @@
   src: url("fonts/swei-meatball.woff2") format("woff2");
   font-display: swap;
 }
+/* 獅尾牙膏圓體：在設定選了才會下載 */
+@font-face {
+  font-family: "SweiToothpaste";
+  src: url("fonts/swei-toothpaste.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "SweiMeatballBold";
+  src: url("fonts/swei-meatball-bold.woff2") format("woff2");
+  font-display: swap;
+}
+html { --font: "SweiMeatball"; }
+html.mb { --font: "SweiMeatballBold"; }
+html.tp { --font: "SweiToothpaste"; }
 :root {
   --bg: #2E3238; --header: #3A3F46; --card: #353A41; --border: #4A5059; --field: #282C31;
   --text: #EDEFF2; --sub: #A9B0B9; --y: #FFD23F; --ony: #2E3238; --danger: #FF8A80; --done: #7D858F;
@@ -10,7 +24,7 @@
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
-  font-family: "SweiMeatball", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  font-family: var(--font), "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
   font-size: 16px; line-height: 1.55; overscroll-behavior: none; }
 body { overflow: hidden; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 button { font: inherit; color: inherit; }

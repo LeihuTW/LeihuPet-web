@@ -24,6 +24,10 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<script>
+  // 在畫面出來前套用選好的字型，避免先閃一下另一種字
+  try { var f = JSON.parse(localStorage.getItem("leihupet:font")); if (f === "toothpaste") document.documentElement.classList.add("tp"); else if (f === "meatballBold") document.documentElement.classList.add("mb"); } catch (e) {}
+</script>
 <link rel="preload" href="fonts/swei-meatball.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>

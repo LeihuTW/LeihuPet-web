@@ -956,6 +956,7 @@ function pickDue(initial) {
 // ================= 待辦清單泡泡（點上方「待辦」叫出來） =================
 // 版本更新記錄（新的放最上面）
 const CHANGELOG = [
+  ["1.3.4", ["新增字型選擇：獅尾肉丸／獅尾肉丸粗體／獅尾牙膏圓體（設定裡的「字型」）"]],
   ["1.3.3", ["更新內容的通知只顯示新增幾句台詞，不再先透露台詞內容"]],
   ["1.3.1", [
     "小抄裡長按捷徑圖示可以拖著換位置",
@@ -1433,6 +1434,17 @@ function renderSettings() {
     el("p", { class: "note", text: "天天打開、多跟小夥伴互動，會解鎖隱藏台詞喔！" })));
 
   // 拖曳手感
+  const FONTS = [["meatball", "獅尾肉丸（明體風格，圓角收尾）"], ["meatballBold", "獅尾肉丸 粗體（字比較粗、比較好讀）"], ["toothpaste", "獅尾牙膏圓體（圓體，比較可愛）"]];
+  const fontNow = Math.max(0, FONTS.findIndex(f => f[0] === store.get("font", "meatball")));
+  body.append(card("字型",
+    radios("font", FONTS.map(f => f[1]), fontNow, i => {
+      const v = FONTS[i][0];
+      store.set("font", v);
+      document.documentElement.classList.toggle("tp", v === "toothpaste");
+      document.documentElement.classList.toggle("mb", v === "meatballBold");
+      toast("換成" + FONTS[i][1].split("（")[0] + "了" + (i ? "（第一次要下載字型，稍等一下）" : ""));
+    }),
+    el("p", { class: "note", text: "兩種都是獅尾字型（SIL OFL 開源授權）。" })));
   body.append(card("拖曳手感",
     radios("dragMode", ["彈力球模式（甩出去會在畫面上反彈）", "普通拖曳模式（只滑一小段、不反彈）"], S.dragMode, i => store.set("dragMode", i))));
 
