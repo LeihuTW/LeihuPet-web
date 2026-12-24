@@ -178,3 +178,7 @@ footer.credit { color: var(--sub); font-size: 12px; text-align: center; margin-t
 .pickdue { padding: 14px 16px !important; }
 .pickdue .note { margin: 4px 0 2px !important; }
 .pickdue .calhead .btn.small { min-height: 34px; }
+
+/* 小抄捷徑：長按拖曳排序 */
+.apps .app { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.apps .app.dragging { position: relative; z-index: 5; opacity: .9; background: var(--header); box-shadow: 0 6px 16px rgba(0,0,0,.4); transition: none; }

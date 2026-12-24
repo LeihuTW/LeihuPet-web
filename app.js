@@ -818,18 +818,26 @@ function wheelPick(title, cols, note) {
     const close = v => { wrap.remove(); resolve(v); };
     const row = el("div", { class: "wheelrow" });
     const wheels = cols.map(c => {
+      // 循環滾輪：清單重複好幾份，停下來時悄悄跳回中間那份
+      const n = c.items.length, copies = c.loop ? 9 : 1, mid = Math.floor(copies / 2) * n;
       const w = el("div", { class: "wheel", tabindex: "0", role: "listbox" });
-      const items = c.items.map((it, i) => el("div", { text: it.t, role: "option", onclick: () => w.scrollTo({ top: i * H, behavior: "smooth" }) }));
+      const items = [];
+      for (let i = 0; i < n * copies; i++) items.push(el("div", { text: c.items[i % n].t, role: "option", onclick: () => w.scrollTo({ top: i * H, behavior: "smooth" }) }));
       w.append(...items);
-      let idx = Math.max(0, c.items.findIndex(it => it.v === c.value));
-      const mark = () => { items.forEach((x, i) => x.classList.toggle("on", i === idx)); };
-      w.addEventListener("scroll", () => { const n = clamp(Math.round(w.scrollTop / H), 0, items.length - 1); if (n !== idx) { idx = n; mark(); } }, { passive: true });
+      let idx = Math.max(0, c.items.findIndex(it => it.v === c.value)) + mid, marked = -1, settle = 0;
+      const mark = () => { if (marked >= 0) items[marked].classList.remove("on"); items[idx].classList.add("on"); marked = idx; };
+      w.addEventListener("scroll", () => {
+        const k = clamp(Math.round(w.scrollTop / H), 0, items.length - 1); if (k !== idx) { idx = k; mark(); }
+        if (c.loop) { clearTimeout(settle); settle = setTimeout(() => {
+          if (idx < mid || idx >= mid + n) { idx = idx % n + mid; w.scrollTop = idx * H; mark(); }
+        }, 160); }
+      }, { passive: true });
       w.addEventListener("keydown", e => {
         if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); w.scrollTo({ top: clamp(idx + (e.key === "ArrowDown" ? 1 : -1), 0, items.length - 1) * H }); }
       });
       mark();
       row.append(w);
-      return { w, get value() { return c.items[idx].v; }, init() { w.scrollTop = idx * H; } };
+      return { w, get value() { return c.items[idx % n].v; }, init() { w.scrollTop = idx * H; } };
     });
     box.append(el("div", { style: "color:var(--y);font-size:17px;text-align:left", text: title }));
     if (note) box.append(el("div", { class: "note", style: "text-align:left", text: note }));
@@ -919,7 +927,7 @@ function pickDue(initial) {
 
     // 時間：點了用滾輪選時、分
     const timeBtn = el("button", { class: "btn timebtn", "aria-label": "選擇時間", onclick: async () => {
-      const r = await wheelPick("🕘 幾點幾分？", [{ items: numRange(0, 23, p2), value: d.getHours() }, { items: numRange(0, 59, p2), value: d.getMinutes() }]);
+      const r = await wheelPick("🕘 幾點幾分？", [{ items: numRange(0, 23, p2), value: d.getHours(), loop: true }, { items: numRange(0, 59, p2), value: d.getMinutes(), loop: true }]);
       if (!r) return;
       d.setHours(r[0], r[1], 0, 0); selQ = -1; refresh();
     } });
@@ -955,6 +963,11 @@ function pickDue(initial) {
 // ================= 待辦清單泡泡（點上方「待辦」叫出來） =================
 // 版本更新記錄（新的放最上面）
 const CHANGELOG = [
+  ["1.3.1", [
+    "小抄裡長按捷徑圖示可以拖著換位置",
+    "時間、生日的滑動選擇改成循環的（滑到底會接回開頭）",
+    "設定裡可以一鍵安裝「小夥伴提醒」捷徑",
+    "Android：換歌時報歌名（Spotify、YouTube Music 等，設定裡打開）"]],
   ["1.3.0", [
     "提醒時間加入月曆，可以左右換月、一鍵回到今天，直接點日子",
     "快速選擇可以滑動改數字（幾分鐘後、幾小時後、今天幾點、明天幾點），選中的會亮框",
@@ -1073,6 +1086,60 @@ function linkIcon(url) {
   } catch { ic.textContent = "🔗"; }
   return ic;
 }
+// 長按圖示後拖著換位置（放開後用 onDone 存新順序；沒長按就照常點、照常捲）
+function sortableGrid(grid, onDone) {
+  let timer = 0, drag = null, sx = 0, sy = 0, offX = 0, offY = 0, pid = 0;
+  // 一開始就掛好（iPhone 要在手指按下前就有，才擋得住捲動）；只有拖曳中才擋
+  grid.addEventListener("touchmove", e => { if (drag) e.preventDefault(); }, { passive: false });
+  const place = (x, y) => {
+    drag.style.transform = "none";
+    const r = drag.getBoundingClientRect();
+    drag.style.transform = `translate(${x - r.left - offX}px, ${y - r.top - offY}px) scale(1.12)`;
+  };
+  const end = () => {
+    clearTimeout(timer);
+    if (!drag) return;
+    drag.classList.remove("dragging"); drag.style.transform = "";
+    try { grid.releasePointerCapture(pid); } catch {}
+    onDone([...grid.children].map(c => +c.dataset.i));
+    [...grid.children].forEach((c, i) => { c.dataset.i = i; });
+    drag = null;
+    setTimeout(() => { grid._dragged = false; }, 50);
+  };
+  grid.addEventListener("pointerdown", e => {
+    const item = e.target.closest(".app"); if (!item) return;
+    sx = e.clientX; sy = e.clientY; pid = e.pointerId;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      drag = item; grid._dragged = true;
+      const r = item.getBoundingClientRect(); offX = sx - r.left; offY = sy - r.top;
+      item.classList.add("dragging");
+      try { grid.setPointerCapture(pid); } catch {}
+      if (navigator.vibrate) navigator.vibrate(15);
+      place(sx, sy);
+    }, 450);
+  });
+  grid.addEventListener("pointermove", e => {
+    if (!drag) { if (Math.hypot(e.clientX - sx, e.clientY - sy) > 8) clearTimeout(timer); return; }
+    e.preventDefault();
+    // 找手指下面是哪一格，把拖著的圖示插過去
+    const others = [...grid.children].filter(c => c !== drag);
+    let target = null;
+    for (const c of others) {
+      const r = c.getBoundingClientRect();
+      if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) { target = c; break; }
+    }
+    if (target) {
+      const kids = [...grid.children];
+      if (kids.indexOf(target) < kids.indexOf(drag)) grid.insertBefore(drag, target);
+      else grid.insertBefore(drag, target.nextSibling);
+    }
+    place(e.clientX, e.clientY);
+  });
+  grid.addEventListener("pointerup", end);
+  grid.addEventListener("pointercancel", e => { if (!drag) clearTimeout(timer); else end(); });
+  grid.addEventListener("contextmenu", e => e.preventDefault());
+}
 function openPanel() {
   const p = $("panel"); p.textContent = "";
   p.append(el("div", { class: "sheethead" },
@@ -1115,9 +1182,15 @@ function openPanel() {
   if (!links.length) p.append(el("p", { class: "note", text: "還沒有捷徑，到「⚙ 編輯」新增" }));
   else {
     const grid = el("div", { class: "apps" });
-    for (const l of links) grid.append(el("a", { class: "app", href: l.url, target: /^https?:/i.test(l.url) ? "_blank" : "_self", rel: "noopener", onclick: () => closePanel() },
-      linkIcon(l.url), el("span", { class: "nm", text: l.name })));
-    p.append(grid);
+    links.forEach((l, i) => {
+      const a = el("a", { class: "app", href: l.url, target: /^https?:/i.test(l.url) ? "_blank" : "_self", rel: "noopener", draggable: "false",
+        onclick: e => { if (grid._dragged) { e.preventDefault(); return; } closePanel(); } },
+        linkIcon(l.url), el("span", { class: "nm", text: l.name.replace(/^🧩\s*/, "") }));
+      a.dataset.i = i;
+      grid.append(a);
+    });
+    p.append(grid, el("p", { class: "note", style: "text-align:center;font-size:12px", text: "長按圖示可以拖著換位置" }));
+    sortableGrid(grid, order => { const L = S.links; S.links = order.map(i => L[i]); });
   }
   p.append(el("div", { class: "btnrow" },
     el("button", { class: "btn", text: "⚙ 編輯", onclick: () => { closePanel(); openSettings(); } })));
@@ -1267,7 +1340,7 @@ function renderSettings() {
     scName,
     el("button", { class: "btn full", text: "＋ 新增 iPhone 捷徑", onclick: () => {
       const n = scName.value.trim(); if (!n) { toast("請輸入捷徑名稱"); return; }
-      addLink("🧩 " + n, shortcutURL(n)); scName.value = "";
+      addLink(n, shortcutURL(n)); scName.value = "";
     } }),
     el("div", { style: "margin-top:8px" }, lList)));
 
@@ -1337,7 +1410,7 @@ function renderSettings() {
   const DAYS_IN = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   const pickBirthday = async () => {
     const cur = b || { m: 1, d: 1 };
-    const r = await wheelPick("🎂 你的生日", [{ items: numRange(1, 12, n => n + " 月"), value: cur.m }, { items: numRange(1, 31, n => n + " 日"), value: cur.d }], "只需要月份和日期");
+    const r = await wheelPick("🎂 你的生日", [{ items: numRange(1, 12, n => n + " 月"), value: cur.m, loop: true }, { items: numRange(1, 31, n => n + " 日"), value: cur.d, loop: true }], "只需要月份和日期");
     if (!r) return;
     const m = r[0], d = Math.min(r[1], DAYS_IN[r[0] - 1]);
     store.set("birthday", { m, d }); store.set("bdayGreet", ""); renderSettings(); toast(`生日設定好了：${m} 月 ${d} 日`);
