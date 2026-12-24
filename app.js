@@ -65,7 +65,7 @@ function toast(msg, ms = 2200) {
   clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
 }
 // ================= iPhone 捷徑 =================
-const IOS_SHORTCUT_INSTALL = "https://www.icloud.com/shortcuts/e9638d00b13b4b72b1b2088ac6cfa5d6";   // 「小夥伴提醒」捷徑
+const IOS_SHORTCUT_INSTALL = "https://www.icloud.com/shortcuts/a6b14a87be5041bf9ef35658e430675f";   // 「小夥伴提醒」捷徑
 const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const shortcutURL = (name, text) => "shortcuts://run-shortcut?name=" + encodeURIComponent(name) + (text != null ? "&input=text&text=" + encodeURIComponent(text) : "");
 // 把待辦交給 iPhone 的「提醒事項」：第一行是內容，第二行是時間（捷徑會拆開來用）
@@ -956,6 +956,7 @@ function pickDue(initial) {
 // ================= 待辦清單泡泡（點上方「待辦」叫出來） =================
 // 版本更新記錄（新的放最上面）
 const CHANGELOG = [
+  ["1.3.7", ["iPhone：「小夥伴提醒」捷徑換成更直接的新版", "Android：修正從小抄設提醒時間時，滑動選擇滑不動"]],
   ["1.3.6", ["Android：修正設定頁設提醒時間時，月曆有些月份只顯示第一排、按鈕不見"]],
   ["1.3.5", ["Android：修正換字型後，選項的圓點消失", "設定右上角顯示目前的版本", "內容更新顯示目前的台詞版本"]],
   ["1.3.4", ["新增字型選擇：獅尾肉丸／獅尾肉丸粗體／獅尾牙膏圓體（設定裡的「字型」）"]],
