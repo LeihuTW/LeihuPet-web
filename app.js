@@ -65,6 +65,7 @@ function toast(msg, ms = 2200) {
   clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
 }
 // ================= iPhone 捷徑 =================
+const IOS_SHORTCUT_INSTALL = "https://www.icloud.com/shortcuts/e9638d00b13b4b72b1b2088ac6cfa5d6";   // 「小夥伴提醒」捷徑
 const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const shortcutURL = (name, text) => "shortcuts://run-shortcut?name=" + encodeURIComponent(name) + (text != null ? "&input=text&text=" + encodeURIComponent(text) : "");
 // 把待辦交給 iPhone 的「提醒事項」：第一行是內容，第二行是時間（捷徑會拆開來用）
@@ -1278,12 +1279,14 @@ function renderSettings() {
   const step = t => el("li", { text: t });
   body.append(card("交給 iPhone 提醒事項",
     el("p", { class: "note", text: "網頁版要開著才會響。交給 iPhone 內建的「提醒事項」，關掉網頁也會準時通知。需要先在 iPhone 裝一個捷徑（只要做一次）。" }),
+    el("a", { class: "btn primary full", href: IOS_SHORTCUT_INSTALL, target: "_blank", rel: "noopener", style: "text-decoration:none;display:flex;align-items:center;justify-content:center", text: "📲 安裝「小夥伴提醒」捷徑" }),
+    el("p", { class: "note", text: "打開後按「加入捷徑」就裝好了，捷徑名稱不要改。裝完回來按下面的「試跑一次」確認。" }),
     el("label", { class: "opt" }, el("span", { class: "grow", text: "有提醒時間的待辦，新增後自動交給 iPhone" }), el("span", { class: "switch" }, iosSw, el("span"))),
     el("p", { class: "note", text: "沒開的話，也可以點上方「待辦」→ 點一件 →「📲 交給 iPhone 提醒事項」手動送。" }),
     el("h4", { text: "捷徑名稱" }), iosName,
     el("button", { class: "btn full", text: "試跑一次（送一件測試提醒）", onclick: () => sendToIOS("小夥伴測試提醒", now() + 10 * 60000) }),
     el("details", { style: "margin-top:10px" },
-      el("summary", { style: "cursor:pointer;color:var(--y)", text: "怎麼做這個捷徑？（點我看步驟）" }),
+      el("summary", { style: "cursor:pointer;color:var(--y)", text: "想自己做捷徑？（點我看步驟）" }),
       el("ol", { style: "padding-left:20px;color:var(--sub);font-size:14px" },
         step("打開「捷徑」App，按右上角 ＋ 新增捷徑，把名稱改成上面的捷徑名稱（預設「小夥伴提醒」）。"),
         step("加入動作「分割文字」：要分割的文字選「捷徑輸入」，分割方式選「新行」。"),
@@ -1292,6 +1295,7 @@ function renderSettings() {
         step("加入動作「從輸入取得日期」，輸入選上一步的項目。"),
         step("加入動作「加入新提醒事項」：標題選第 3 步的項目，打開「提醒我」→「在某個日期／時間」，時間選第 5 步的日期。"),
         step("如果捷徑問「要接收什麼輸入」，選「文字」。做好後回來按「試跑一次」，提醒事項 App 裡出現「小夥伴測試提醒」就成功了。"),
+        step("最後加入動作「打開 URL」，網址填 https://leihutw.github.io/LeihuPet-web/ ，跑完會回到發電小夥伴，不會停在捷徑 App。"),
         step("想分享給大家：在捷徑上長按 → 分享 → 拷貝 iCloud 連結。")),
       el("p", { class: "note", text: "想改成加到行事曆：把第 6 步換成「加入新行事曆事件」，開始時間選第 5 步的日期。" }))));
 
