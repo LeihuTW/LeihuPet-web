@@ -967,6 +967,7 @@ const CHANGELOG = [
     "小抄裡長按捷徑圖示可以拖著換位置",
     "時間、生日的滑動選擇改成循環的（滑到底會接回開頭）",
     "設定裡可以一鍵安裝「小夥伴提醒」捷徑",
+    "新增隱私說明；iPhone 用 Safari 第一次打開時，會提示加入主畫面",
     "Android：換歌時報歌名（Spotify、YouTube Music 等，設定裡打開）"]],
   ["1.3.0", [
     "提醒時間加入月曆，可以左右換月、一鍵回到今天，直接點日子",
@@ -1237,6 +1238,14 @@ $("voiceBtn").addEventListener("click", () => {
 });
 stage.addEventListener("pointerdown", e => { if (todoBubble.visible && !todoBubble.el.contains(e.target) && e.target !== $("todoChip")) todoBubble.hide(); });
 renderVoiceBtn();
+
+// iPhone 用 Safari 打開（還沒加入主畫面）時，提示一次加入主畫面
+(() => {
+  const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+  if (!IS_IOS || standalone || store.get("a2hsSeen", false)) return;
+  setTimeout(() => { $("a2hs").hidden = false; }, 2500);
+  $("a2hsClose").addEventListener("click", () => { $("a2hs").hidden = true; store.set("a2hsSeen", true); });
+})();
 $("closeSettings").addEventListener("click", closeSettings);
 
 const card = (title, ...kids) => el("section", { class: "card" }, el("h2", { text: title }), ...kids);
@@ -1511,6 +1520,11 @@ function renderSettings() {
     el("p", { class: "note", text: "Android 手機可以安裝 App 版：小夥伴會浮在所有 App 上面，捷徑也能直接開手機裡的 App。" }),
     el("a", { class: "btn full", href: "download/", target: "_blank", rel: "noopener", style: "text-decoration:none", text: "前往 Android 版下載頁" })));
 
+  body.append(card("隱私說明", el("p", { class: "note", style: "white-space:pre-line", text:
+    "・你的待辦、捷徑、設定、生日都只存在這支手機的瀏覽器裡，不會上傳。\n" +
+    "・「開台通知」只會查雷虎的頻道是否開台，「更新」只會下載新台詞與造型，都不會送出你的資料。\n" +
+    "・交給 iPhone 提醒事項時，只會把那件待辦的內容和時間交給你手機裡的捷徑。\n" +
+    "・清除瀏覽器資料會讓這些內容消失，記得用「備份與還原」存一份。" })));
   body.append(card("版本更新記錄", el("div", { class: "changelog" }, ...CHANGELOG.map(([v, items]) =>
     el("div", {}, el("h5", { text: v === "更早" ? v : "v" + v }), el("ul", {}, ...items.map(i => el("li", { text: i }))))))));
   body.append(el("footer", { class: "credit", text: "製作人 肯茲\n問題回報／功能建議：leihustore@gmail.com" }));

@@ -182,3 +182,10 @@ footer.credit { color: var(--sub); font-size: 12px; text-align: center; margin-t
 /* 小抄捷徑：長按拖曳排序 */
 .apps .app { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .apps .app.dragging { position: relative; z-index: 5; opacity: .9; background: var(--header); box-shadow: 0 6px 16px rgba(0,0,0,.4); transition: none; }
+
+/* 第一次用 Safari 打開：提示加入主畫面 */
+#a2hs { position: fixed; left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 14px); z-index: 30;
+  background: var(--header); border: 2px solid var(--y); border-radius: 16px; padding: 12px 14px; box-shadow: 0 8px 24px rgba(0,0,0,.45); animation: pop .2s ease-out; }
+#a2hs .t { color: var(--y); font-size: 16px; }
+#a2hs .s { color: var(--sub); font-size: 13px; margin: 4px 0 8px; }
+#a2hs .btn { width: 100%; }

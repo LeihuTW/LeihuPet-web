@@ -4,7 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#3A3F46">
-<title>發電小夥伴 Android 版下載</title>
+<title>發電小夥伴｜下載</title>
+<meta name="description" content="雷虎的桌面小夥伴：陪你聊天、提醒待辦、App 捷徑、開台通知、換歌時報歌名。Android App 與 iPhone 網頁版。">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="發電小夥伴">
+<meta property="og:title" content="⚡ 發電小夥伴｜雷虎的桌面小夥伴">
+<meta property="og:description" content="陪你聊天、提醒待辦、App 捷徑、開台通知、換歌時報歌名。Android App 與 iPhone 網頁版。">
+<meta property="og:image" content="https://leihutw.github.io/LeihuPet-web/icons/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="zh_TW">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://leihutw.github.io/LeihuPet-web/icons/og.png">
+<meta property="og:url" content="https://leihutw.github.io/LeihuPet-web/download/">
 <link rel="icon" type="image/png" href="../icons/icon-192.png">
 <style>
 @font-face { font-family: "SweiMeatball"; src: url("../fonts/swei-meatball.woff2") format("woff2"); font-display: swap; }
@@ -22,6 +34,15 @@ main { max-width: 560px; margin: 0 auto; padding: 8px 16px 40px; }
 ol { padding-left: 22px; margin: 4px 0; }
 li { margin: 4px 0; }
 .note { color: #A9B0B9; font-size: 13px; white-space: pre-line; }
+.feat { list-style: none; padding: 0; margin: 4px 0; }
+.feat li { padding: 6px 0; border-top: 1px solid #424851; }
+.feat li:first-child { border-top: 0; }
+.feat b { color: #FFD23F; font-weight: normal; }
+.shots { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 4px 0 8px; -webkit-overflow-scrolling: touch; }
+.shots img { width: 62%; max-width: 230px; flex: none; border-radius: 14px; border: 1px solid #4A5059; scroll-snap-align: start; }
+details { margin-top: 8px; }
+summary { cursor: pointer; color: #FFD23F; }
+.tag { display: inline-block; font-size: 12px; color: #2E3238; background: #A9B0B9; border-radius: 6px; padding: 0 6px; margin-left: 4px; vertical-align: 1px; }
 footer { color: #A9B0B9; font-size: 12px; text-align: center; margin-top: 24px; }
 </style>
 </head>
@@ -33,12 +54,30 @@ footer { color: #A9B0B9; font-size: 12px; text-align: center; margin-top: 24px; 
 </header>
 <main>
   <section class="card">
-    <h2>下載</h2>
+    <h2>Android 下載</h2>
     <a class="btn" id="dl" href="LeihuPet.apk" download>下載 Android App（APK）</a>
     <p class="note" id="notes"></p>
   </section>
+
   <section class="card">
-    <h2>安裝步驟</h2>
+    <h2>小夥伴能做什麼？</h2>
+    <ul class="feat">
+      <li><b>💬 陪你聊天</b>：點一下雷虎就會講話，還有節日、生日限定台詞，也能聽雷虎的配音</li>
+      <li><b>📋 待辦提醒</b>：記下要做的事，時間到雷虎會提醒你</li>
+      <li><b>🚀 App 捷徑</b>：點兩下打開小抄，常用的 App 一鍵打開，長按可以換位置</li>
+      <li><b>🔴 開台通知</b>：雷虎晚上開台時，小夥伴會通知你</li>
+      <li><b>🎵 換歌報歌名</b>：聽 Spotify、YouTube Music 時，換歌雷虎會說歌名<span class="tag">Android</span></li>
+      <li><b>🎁 驚喜更新</b>：不定時加入新台詞和新造型，按「更新」才知道是什麼</li>
+    </ul>
+    <div class="shots" aria-label="畫面截圖">
+      <img src="shot1.jpg" alt="雷虎在畫面上聊天" loading="lazy">
+      <img src="shot2.jpg" alt="待辦清單" loading="lazy">
+      <img src="shot3.jpg" alt="小抄：待辦與捷徑" loading="lazy">
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Android 安裝步驟</h2>
     <ol>
       <li>按上面的按鈕下載 APK</li>
       <li>下載完成後點開檔案</li>
@@ -46,12 +85,46 @@ footer { color: #A9B0B9; font-size: 12px; text-align: center; margin-top: 24px; 
       <li>Google Play 安全防護若跳出警告，選「仍要安裝」（本 App 沒有上架 Play 商店所以會提醒）</li>
       <li>打開「發電小夥伴」，依畫面開啟懸浮視窗、通知權限，按「叫出小夥伴」</li>
     </ol>
+    <details>
+      <summary>懸浮視窗的開關是灰色、打不開？（Android 13 以上）</summary>
+      <p class="note">不是從 Play 商店安裝的 App，系統會先鎖住這個權限，解鎖一次就好：</p>
+      <ol>
+        <li>先點一下那個灰色開關，跳出「受限制的設定」提示後按確定</li>
+        <li>到手機的「設定」→「應用程式」→「發電小夥伴」</li>
+        <li>按右上角 ⋮ →「允許受限制的設定」（可能要驗證指紋或密碼）</li>
+        <li>回到發電小夥伴，再開一次懸浮視窗權限，開關就能打開了</li>
+      </ol>
+      <p class="note">找不到 ⋮ 的話，部分手機在 App 資訊頁往下滑也會有這個選項。「換歌報歌名」要的通知存取權也是一樣的解法。</p>
+    </details>
     <p class="note">之後有新版本時，App 會自動提醒你，點下載直接安裝就會覆蓋，資料都會保留。</p>
   </section>
+
   <section class="card">
-    <h2>iPhone 或不想安裝 App？</h2>
-    <p class="note">可以使用網頁版：用 Safari 打開，按「分享」→「加入主畫面」。</p>
+    <h2>iPhone 使用方式（網頁版）</h2>
+    <ol>
+      <li>用 <b>Safari</b> 打開網頁版（下面的按鈕）</li>
+      <li>按下方「分享」按鈕 →「加入主畫面」→「新增」</li>
+      <li>之後從主畫面的雷虎圖示打開，就像 App 一樣</li>
+    </ol>
     <a class="btn ghost" href="../">打開網頁版</a>
+    <details>
+      <summary>想讓待辦關掉網頁也能準時提醒？</summary>
+      <p class="note">網頁版要開著才會響。安裝「小夥伴提醒」捷徑後，待辦可以交給 iPhone 內建的「提醒事項」，關掉網頁也會準時通知。</p>
+      <ol>
+        <li>按下面的按鈕，打開後按「加入捷徑」（名稱不要改）</li>
+        <li>回到發電小夥伴 →「⚙ 設定」→「交給 iPhone 提醒事項」，按「試跑一次」確認</li>
+        <li>想要每次自動交給 iPhone，就打開「新增後自動交給 iPhone」</li>
+      </ol>
+      <a class="btn ghost" href="https://www.icloud.com/shortcuts/e9638d00b13b4b72b1b2088ac6cfa5d6">📲 安裝「小夥伴提醒」捷徑</a>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>隱私說明</h2>
+    <p class="note">・你的待辦、捷徑、設定、生日都只存在你自己的手機裡，不會上傳。
+・「懸浮視窗」權限只用來讓雷虎顯示在畫面上。
+・「通知存取權」只在打開「換歌報歌名」時需要，小夥伴只拿正在播放的歌名和歌手，不讀任何通知內容。
+・「開台通知」只會查雷虎的頻道是否開台，「更新」只會下載新台詞與造型，都不會送出你的資料。</p>
   </section>
   <footer>製作人 肯茲｜問題回報／功能建議：leihustore@gmail.com</footer>
 </main>

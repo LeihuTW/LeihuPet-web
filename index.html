@@ -9,6 +9,18 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="發電小夥伴">
 <title>發電小夥伴</title>
+<meta name="description" content="雷虎的桌面小夥伴：陪你聊天、提醒待辦、App 捷徑、開台通知、換歌時報歌名。Android App 與 iPhone 網頁版。">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="發電小夥伴">
+<meta property="og:title" content="⚡ 發電小夥伴｜雷虎的桌面小夥伴">
+<meta property="og:description" content="陪你聊天、提醒待辦、App 捷徑、開台通知、換歌時報歌名。Android App 與 iPhone 網頁版。">
+<meta property="og:image" content="https://leihutw.github.io/LeihuPet-web/icons/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="zh_TW">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://leihutw.github.io/LeihuPet-web/icons/og.png">
+<meta property="og:url" content="https://leihutw.github.io/LeihuPet-web/">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -38,6 +50,11 @@
   </div>
   <div id="bubble" hidden></div>
   <div id="todoBubble" hidden></div>
+  <div id="a2hs" hidden role="dialog" aria-label="加入主畫面">
+    <div class="t">📲 加入主畫面，用起來更像 App</div>
+    <div class="s">按 Safari 下方的「分享」<span aria-hidden="true">⬆️</span> →「加入主畫面」→「新增」，之後從主畫面的雷虎圖示打開。</div>
+    <button id="a2hsClose" class="btn small">知道了</button>
+  </div>
 </div>
 
 <!-- 點兩下的選單 -->
