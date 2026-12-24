@@ -1,6 +1,6 @@
 {
- "versionCode": 12,
- "versionName": "1.3.1",
+ "versionCode": 13,
+ "versionName": "1.3.2",
  "url": "https://leihutw.github.io/LeihuPet-web/download/",
- "notes": "換歌時報歌名、小抄捷徑長按排序、循環滑動選擇"
+ "notes": "新增隱私說明、匿名統計使用人數（可以關掉）"
 }

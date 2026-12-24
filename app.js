@@ -967,7 +967,7 @@ const CHANGELOG = [
     "小抄裡長按捷徑圖示可以拖著換位置",
     "時間、生日的滑動選擇改成循環的（滑到底會接回開頭）",
     "設定裡可以一鍵安裝「小夥伴提醒」捷徑",
-    "新增隱私說明；iPhone 用 Safari 第一次打開時，會提示加入主畫面",
+    "新增隱私說明（含匿名統計使用人數，可以關掉）；iPhone 用 Safari 第一次打開時，會提示加入主畫面",
     "Android：換歌時報歌名（Spotify、YouTube Music 等，設定裡打開）"]],
   ["1.3.0", [
     "提醒時間加入月曆，可以左右換月、一鍵回到今天，直接點日子",
@@ -1524,7 +1524,15 @@ function renderSettings() {
     "・你的待辦、捷徑、設定、生日都只存在這支手機的瀏覽器裡，不會上傳。\n" +
     "・「開台通知」只會查雷虎的頻道是否開台，「更新」只會下載新台詞與造型，都不會送出你的資料。\n" +
     "・交給 iPhone 提醒事項時，只會把那件待辦的內容和時間交給你手機裡的捷徑。\n" +
-    "・清除瀏覽器資料會讓這些內容消失，記得用「備份與還原」存一份。" })));
+    "・匿名統計：每次打開會用 GoatCounter 記一次「有人在用」，不用 cookie、不含任何個人資料，只用來知道大約有多少人在用。\n" +
+    "・清除瀏覽器資料會讓這些內容消失，記得用「備份與還原」存一份。" }),
+    (() => {
+      // GoatCounter 看到 localStorage 的 skipgc = "t" 就不會計數
+      let on = true; try { on = localStorage.getItem("skipgc") !== "t"; } catch {}
+      const cb = el("input", { type: "checkbox", checked: on });
+      cb.addEventListener("change", () => { try { cb.checked ? localStorage.removeItem("skipgc") : localStorage.setItem("skipgc", "t"); } catch {} toast(cb.checked ? "謝謝你參與統計 ⚡" : "之後不會再計數了"); });
+      return el("label", { class: "opt" }, el("span", { class: "grow", text: "參與匿名統計" }), el("span", { class: "switch" }, cb, el("span")));
+    })()));
   body.append(card("版本更新記錄", el("div", { class: "changelog" }, ...CHANGELOG.map(([v, items]) =>
     el("div", {}, el("h5", { text: v === "更早" ? v : "v" + v }), el("ul", {}, ...items.map(i => el("li", { text: i }))))))));
   body.append(el("footer", { class: "credit", text: "製作人 肯茲\n問題回報／功能建議：leihustore@gmail.com" }));
