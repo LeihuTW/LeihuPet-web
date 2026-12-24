@@ -774,14 +774,13 @@ async function showReveal(r) {
   const hearable = r.newLines.filter(t => { const l = byText.get(t); return l && !l.d && unlockedRule(l.u) && S.catOn(l.c); });
   const hiddenN = r.newLines.filter(t => { const l = byText.get(t); return l && l.u && !unlockedRule(l.u); }).length;
   const specialN = r.newLines.filter(t => { const l = byText.get(t); return l && l.d; }).length;
-  r.sample = hearable.length ? hearable[Math.floor(Math.random() * hearable.length)] : null;
+  // 只寫數量，不透露台詞內容，讓大家自己點出來
   if (r.newLines.length) {
-    m.append(el("p", { text: `💬 學會了 ${r.newLines.length} 句新台詞${r.voiced ? "（含配音）" : ""}` }));
-    if (r.sample) m.append(el("div", { class: "say", text: "「" + r.sample + "」" }));
+    m.append(el("p", { text: `💬 新增了 ${r.newLines.length} 句台詞${r.voiced ? "（含配音）" : ""}` }));
     const extra = [];
+    if (hearable.length) extra.push(`✨ 現在就聽得到 ${hearable.length} 句，點小夥伴慢慢發現吧！`);
     if (hiddenN) extra.push(`🔒 其中 ${hiddenN} 句是隱藏台詞，要多陪小夥伴才會解鎖`);
     if (specialN) extra.push(`📅 有 ${specialN} 句只在特別的日子出現`);
-    if (hearable.length > 1) extra.push("其他的點小夥伴慢慢發現吧！");
     if (extra.length) m.append(el("p", { class: "note", text: extra.join("\n") }));
   }
   if (r.newSkins.length) {
@@ -795,13 +794,7 @@ async function showReveal(r) {
   m.append(el("button", { class: "btn primary full", text: "太好了！", onclick: () => {
     $("modalWrap").hidden = true;
     closeSettings();
-    if (r.sample) {
-      const t = r.sample;
-      const line = allLines().find(l => l.t === t);
-      voice.unlock();
-      sayLine({ text: t, voice: line && line.a }, 5000);
-      pet.bounce();
-    }
+    if (hearable.length) { bubble.show("有新台詞了，點我聽聽看！", 4000); pet.bounce(); }
   } }));
   $("modalWrap").hidden = false;
 }
@@ -963,6 +956,7 @@ function pickDue(initial) {
 // ================= 待辦清單泡泡（點上方「待辦」叫出來） =================
 // 版本更新記錄（新的放最上面）
 const CHANGELOG = [
+  ["1.3.3", ["更新內容的通知只顯示新增幾句台詞，不再先透露台詞內容"]],
   ["1.3.1", [
     "小抄裡長按捷徑圖示可以拖著換位置",
     "時間、生日的滑動選擇改成循環的（滑到底會接回開頭）",
