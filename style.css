@@ -204,3 +204,6 @@ footer.credit { color: var(--sub); font-size: 12px; text-align: center; margin-t
 #a2hs .t { color: var(--y); font-size: 16px; }
 #a2hs .s { color: var(--sub); font-size: 13px; margin: 4px 0 8px; }
 #a2hs .btn { width: 100%; }
+
+/* 待辦同步 */
+.synccode { background: var(--field); border-radius: 12px; padding: 10px; margin-top: 8px; text-align: center; font-size: 22px; letter-spacing: 2px; color: var(--y); -webkit-user-select: text; user-select: text; }

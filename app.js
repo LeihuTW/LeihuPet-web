@@ -116,7 +116,7 @@ const S = {
   catOn(c) { return store.get("cat_" + c, true); },
   get size() { return store.get("size", 110); },
   get todos() { return store.get("todos", []); },
-  set todos(v) { store.set("todos", v); refreshIndicators(); },
+  set todos(v) { store.set("todos", stampTodos(v)); refreshIndicators(); },
   get links() { return store.get("links", []); },
   get iosShortcut() { return store.get("iosShortcut", "小夥伴提醒"); },   // 交給 iPhone 提醒事項用的捷徑名稱
   get iosAuto() { return store.get("iosAuto", false); },               // 有時間的待辦新增後自動交給 iPhone
@@ -132,6 +132,23 @@ const S = {
   set stats(v) { store.set("stats", v); },
   get revealAt() { return store.get("revealAt", 0); }
 };
+// 每件待辦有自己的編號 uid 和最後修改時間 mod；刪掉的記在 todoGone（同步時告訴其他裝置）
+const newUid = () => {   // 8 個字，第一個一定是英文字母
+  const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"; let r = "";
+  while (r.length < 8) for (const b of crypto.getRandomValues(new Uint8Array(24))) { const n = r ? 62 : 52; if (b < 256 - 256 % n && r.length < 8) r += A[b % n]; }
+  return r;
+};
+function stampTodos(next) {
+  const prev = new Map(store.get("todos", []).map(t => [t.id, t])), gone = store.get("todoGone", {}), t0 = now();
+  const out = next.map(t => {
+    const p = prev.get(t.id); prev.delete(t.id);
+    if (!t.uid) return { ...t, uid: (p && p.uid) || newUid(), mod: t0 };
+    return !p || p.text !== t.text || !!p.done !== !!t.done || (p.due || 0) !== (t.due || 0) ? { ...t, mod: t0 } : t;
+  });
+  for (const p of prev.values()) if (p.uid) gone[p.uid] = t0;
+  store.set("todoGone", gone);
+  return out;
+}
 const isLive = () => now() - S.liveSince < LIVE_SHOW_MS;
 const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
@@ -1147,7 +1164,11 @@ function openPanel() {
   if (isLive()) p.append(el("a", { class: "btn full", style: "background:#E5484D;border-color:#E5484D;color:#fff;text-decoration:none", href: TWITCH_URL, target: "_blank", rel: "noopener", text: "🔴 雷虎直播中！點我去看", onclick: () => closePanel() }));
   if (hasUpdate()) p.append(el("button", { class: "btn primary full", text: "🎁 有新內容！點我更新", onclick: () => { closePanel(); runUpdate(); } }));
 
-  p.append(el("h3", { text: "待辦" }));
+  const syncBtn = sync.on() ? el("button", { class: "linkbtn", style: "font-size:13px;padding:2px 8px", text: sync.busy ? "🔄 同步中…" : "🔄 同步", onclick: async () => {
+    const r = await sync.run(); toast(r.ok ? "待辦同步好了" : "同步失敗：" + r.msg, r.ok ? 1800 : 3500);
+    if (!$("panelWrap").hidden) openPanel();
+  } }) : null;
+  p.append(el("div", { style: "display:flex;align-items:center" }, el("h3", { style: "flex:1", text: "待辦" }), syncBtn));
   const input = el("input", { type: "text", placeholder: "新增待辦…", enterkeyhint: "done", value: panelDraft.text });
   input.addEventListener("input", () => { panelDraft.text = input.value; });
   const add = () => {
@@ -1311,6 +1332,9 @@ function renderSettings() {
       if (due && S.iosAuto) sendToIOS(t, due);
       tIn.value = ""; setPending(null); renderTodos(); refreshIndicators(); bubble.show(due ? "收到！時間到我會提醒你" : "收到！記下來了", 2000);
     } }), el("div", { style: "margin-top:8px" }, tList)));
+
+  // 待辦同步（雲端準備好才會出現）
+  if (sync.ready()) body.append(syncCard());
 
   // 捷徑
   const lName = el("input", { type: "text", placeholder: "名稱（例如：我的頻道）" });
@@ -1532,6 +1556,7 @@ function renderSettings() {
 
   body.append(card("隱私說明", el("p", { class: "note", style: "white-space:pre-line", text:
     "・你的待辦、捷徑、設定、生日都只存在這支手機的瀏覽器裡，不會上傳。\n" +
+    (sync.ready() ? "・有打開「待辦同步」時，待辦會先在這裡加密才上傳，只有輸入同一組同步碼的裝置解得開；隨時可以停止並刪掉雲端那份。\n" : "") +
     "・「開台通知」只會查雷虎的頻道是否開台，「更新」只會下載新台詞與造型，都不會送出你的資料。\n" +
     "・交給 iPhone 提醒事項時，只會把那件待辦的內容和時間交給你手機裡的捷徑。\n" +
     "・匿名統計：每次打開會用 GoatCounter 記一次「有人在用」，不用 cookie、不含任何個人資料，只用來知道大約有多少人在用。\n" +
@@ -1546,6 +1571,157 @@ function renderSettings() {
   body.append(card("版本更新記錄", el("div", { class: "changelog" }, ...CHANGELOG.map(([v, items]) =>
     el("div", {}, el("h5", { text: v === "更早" ? v : "v" + v }), el("ul", {}, ...items.map(i => el("li", { text: i }))))))));
   body.append(el("footer", { class: "credit", text: "製作人 肯茲\n問題回報／功能建議：leihustore@gmail.com" }));
+}
+
+// ================= 待辦同步 =================
+// 電腦版、Android 版、網頁版用同一組同步碼。內容先在這裡加密才上傳，雲端只看得到亂碼。
+const SYNC_ALPHA = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";   // 沒有 0 O 1 I L，才不會看錯
+const sync = {
+  url: null, busy: false,
+  get cfg() { return store.get("sync", {}); },
+  set cfg(v) { store.set("sync", v); },
+  ready() { return !!this.url; },
+  on() { return !!(this.url && this.cfg.code && this.cfg.key); },
+  async load() {
+    try {
+      const r = await fetch("sync.json?t=" + now(), { cache: "no-store" });
+      const u = r.ok ? String((await r.json()).url || "") : "";
+      if (/^https:\/\//.test(u) || (location.hostname === "localhost" && /^http:\/\//.test(u))) this.url = u;
+    } catch {}
+  },
+  makeCode() {
+    let c = ""; const n = SYNC_ALPHA.length, lim = 256 - 256 % n;
+    while (c.length < 12) for (const b of crypto.getRandomValues(new Uint8Array(32))) if (b < lim && c.length < 12) c += SYNC_ALPHA[b % n];
+    return c;
+  },
+  show: c => (c || "").replace(/(.{4})(?=.)/g, "$1-"),
+  async setCode(text) {
+    const c = String(text).normalize("NFKC").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (c.length !== 12) throw new Error("同步碼是 12 個字（例如 ABCD-EFGH-JKMN）");
+    if ([...c].some(x => !SYNC_ALPHA.includes(x))) throw new Error("同步碼裡不會有 0、O、1、I、L，再確認一下");
+    const enc = new TextEncoder();
+    const base = await crypto.subtle.importKey("raw", enc.encode(c), "PBKDF2", false, ["deriveBits"]);
+    const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: enc.encode("leihupet-sync-v1"), iterations: 100000 }, base, 52 * 8));
+    this.cfg = { code: c, key: bytesToB64(bits.subarray(0, 32)), id: [...bits.subarray(32)].map(x => x.toString(16).padStart(2, "0")).join(""), auto: true };
+  },
+  endpoint(id) { const [base, q] = this.url.split("?"); return base.replace(/\/+$/, "") + "/s/" + id + ".json" + (q ? "?" + q : ""); },
+  async aes() { return crypto.subtle.importKey("raw", b64ToBytes(this.cfg.key), "AES-GCM", false, ["encrypt", "decrypt"]); },
+  pack() {
+    const todos = store.get("todos", []).filter(t => t.uid).sort((a, b) => a.uid < b.uid ? -1 : 1)
+      .map(t => ({ u: t.uid, t: t.text, d: !!t.done, due: t.due || 0, m: t.mod || 0 }));
+    const g = store.get("todoGone", {}), gone = {};
+    for (const k of Object.keys(g).sort()) gone[k] = g[k];
+    return JSON.stringify({ v: 1, todos, gone });
+  },
+  /** 合併雲端的內容；每件以最後修改的為準，有變動回 true */
+  merge(text) {
+    const o = JSON.parse(text), t0 = now(), gone = store.get("todoGone", {});
+    let list = store.get("todos", []), changed = false;
+    for (const r of o.todos || []) {
+      if (!r.u) continue;
+      if (gone[r.u] != null) { if (gone[r.u] >= r.m) continue; delete gone[r.u]; }
+      const mine = list.find(t => t.uid === r.u), due = r.due || null;
+      if (mine) {
+        if (r.m <= (mine.mod || 0)) continue;
+        if ((mine.due || null) !== due) mine.notified = !!due && due <= t0;
+        Object.assign(mine, { text: String(r.t || ""), done: !!r.d, due, mod: r.m });
+      } else {
+        let id = r.m || t0; while (list.some(t => t.id === id)) id++;
+        list.push({ id, text: String(r.t || ""), done: !!r.d, due, notified: !!due && due <= t0, uid: r.u, mod: r.m });
+      }
+      changed = true;
+    }
+    for (const [u, at] of Object.entries(o.gone || {})) {
+      const mine = list.find(t => t.uid === u);
+      if (mine) { if ((mine.mod || 0) > at) continue; list = list.filter(t => t !== mine); changed = true; }
+      gone[u] = Math.max(gone[u] || 0, at);
+    }
+    for (const u of Object.keys(gone)) if (t0 - gone[u] > 90 * 86400000) delete gone[u];
+    store.set("todoGone", gone);
+    if (changed) store.set("todos", list);     // 直接存，不要重新蓋時間
+    return changed;
+  },
+  async run() {
+    if (!this.on()) return { ok: false, msg: "還沒設定同步碼" };
+    if (this.busy) return { ok: false, msg: "正在同步中" };
+    this.busy = true;
+    const cfg = this.cfg;
+    try {
+      const list = store.get("todos", []);
+      if (list.some(t => !t.uid)) store.set("todos", stampTodos(list));     // 舊資料補編號
+      const url = this.endpoint(cfg.id), key = await this.aes();
+      const r = await fetch(url, { cache: "no-store" });
+      if (!r.ok) throw new Error("伺服器回應 " + r.status);
+      const j = await r.json();
+      let plain = null;
+      if (j && j.d) {
+        const b = b64ToBytes(j.d);
+        try { plain = new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: b.subarray(0, 12) }, key, b.subarray(12))); }
+        catch { throw new Error("雲端資料解不開，同步碼可能打錯了"); }
+        this.merge(plain);
+      }
+      const mine = this.pack();
+      if (mine !== plain) {
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(mine)));
+        const all = new Uint8Array(12 + ct.length); all.set(iv); all.set(ct, 12);
+        const d = bytesToB64(all);
+        if (d.length > 190000) throw new Error("待辦太多了，先清掉一些完成的再同步");
+        const p = await fetch(url, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ d, t: { ".sv": "timestamp" } }) });
+        if (!p.ok) throw new Error("伺服器回應 " + p.status);
+      }
+      this.cfg = { ...this.cfg, at: now(), day: dayKey(), err: "" };
+      return { ok: true };
+    } catch (e) {
+      const msg = e instanceof TypeError ? "連不上網路" : (e.message || String(e));
+      this.cfg = { ...this.cfg, err: msg };
+      return { ok: false, msg };
+    } finally { this.busy = false; refreshIndicators(); if (todoBubble.visible) todoBubble.show(); }
+  },
+  _try: 0,
+  /** 每天自動一次；失敗的話 10 分鐘後再試 */
+  async daily() {
+    if (!this.on() || this.busy || this.cfg.auto === false || this.cfg.day === dayKey() || now() - this._try < 600000) return;
+    this._try = now(); await this.run();
+  },
+  async stop(wipe) {
+    const url = this.on() ? this.endpoint(this.cfg.id) : null;
+    this.cfg = {};
+    if (!wipe || !url) return true;
+    try { return (await fetch(url, { method: "DELETE" })).ok; } catch { return false; }
+  }
+};
+let syncShowCode = false;
+function syncCard() {
+  const c = sync.cfg;
+  const done = r => { toast(r.ok ? "待辦同步好了" : "同步失敗：" + r.msg, r.ok ? 1800 : 3500); renderSettings(); };
+  const intro = el("p", { class: "note", text: "手機、電腦用同一組同步碼，待辦就會一樣。內容會先在你的裝置上加密才上傳，雲端只看得到亂碼。捷徑和設定不會同步。" });
+  if (!sync.on()) {
+    const inp = el("input", { type: "text", placeholder: "輸入同步碼，例如 ABCD-EFGH-JKMN", autocapitalize: "characters", autocomplete: "off", spellcheck: "false", "aria-label": "同步碼" });
+    const join = async () => { try { await sync.setCode(inp.value); } catch (e) { toast(e.message, 3500); return; } done(await sync.run()); };
+    inp.addEventListener("keydown", e => { if (e.key === "Enter") join(); });
+    return card("待辦同步", intro,
+      el("button", { class: "btn primary full", text: "建立同步碼（第一台裝置）", onclick: async () => { await sync.setCode(sync.makeCode()); syncShowCode = true; done(await sync.run()); } }),
+      el("h4", { text: "已經有同步碼了" }), inp,
+      el("button", { class: "btn full", text: "接上", onclick: join }));
+  }
+  const auto = el("input", { type: "checkbox", checked: c.auto !== false });
+  auto.addEventListener("change", () => { sync.cfg = { ...sync.cfg, auto: auto.checked }; });
+  return card("待辦同步", intro,
+    el("div", { class: "synccode", text: syncShowCode ? sync.show(c.code) : "••••-••••-••••" }),
+    el("div", { class: "btnrow" },
+      el("button", { class: "btn", text: syncShowCode ? "隱藏同步碼" : "顯示同步碼", onclick: () => { syncShowCode = !syncShowCode; renderSettings(); } }),
+      el("button", { class: "btn", text: "複製", onclick: async () => { try { await navigator.clipboard.writeText(sync.show(c.code)); toast("同步碼複製好了"); } catch { toast("複製失敗，請按「顯示同步碼」自己抄"); } } })),
+    el("p", { class: "note", text: "在其他裝置的設定輸入這組碼就會接上。拿到這組碼的人就看得到你的待辦，不要給別人。" }),
+    el("p", { text: c.at ? "上次同步：" + fmtTime(c.at) : "還沒同步過" }),
+    c.err ? el("p", { style: "color:var(--danger);font-size:13px", text: "⚠ 上次失敗：" + c.err }) : null,
+    el("button", { class: "btn primary full", text: sync.busy ? "同步中…" : "🔄 現在同步", onclick: async e => { e.target.textContent = "同步中…"; done(await sync.run()); } }),
+    el("label", { class: "opt" }, el("span", { class: "grow", text: "每天自動同步一次（打開小夥伴時）" }), el("span", { class: "switch" }, auto, el("span"))),
+    el("button", { class: "btn full", style: "color:var(--danger)", text: "停止同步", onclick: async () => {
+      if (!confirm("停止同步？\n這支手機上的待辦會留著。")) return;
+      const wipe = confirm("雲端上加密的那一份要一起刪掉嗎？\n（按「取消」＝只停這台，其他裝置照常同步）");
+      const ok = await sync.stop(wipe); toast(ok ? (wipe ? "停止同步了，雲端也刪掉了" : "這台停止同步了") : "停止同步了，但雲端那份沒刪成功", 3000); renderSettings();
+    } }));
 }
 
 // ================= 備份／還原 =================
@@ -1568,7 +1744,14 @@ async function importBackup(text) {
   const o = JSON.parse(text);
   if (o.app !== "LeihuPet") throw new Error("這不是小夥伴的備份檔");
   const done = [];
-  if (Array.isArray(o.todos)) { store.set("todos", o.todos.map(t => ({ id: t.id, text: t.text, done: !!t.done, due: t.due || null, notified: t.due && t.due <= now() }))); done.push("待辦"); }
+  if (Array.isArray(o.todos)) {
+    // 目前的先記成刪掉，再放回備份裡的
+    const gone = store.get("todoGone", {}), t0 = now();
+    for (const t of store.get("todos", [])) if (t.uid) gone[t.uid] = t0;
+    const list = o.todos.map(t => ({ id: t.id, text: t.text, done: !!t.done, due: t.due || null, notified: !!t.due && t.due <= t0, uid: t.uid || newUid(), mod: t0 + 1 }));
+    for (const t of list) delete gone[t.uid];
+    store.set("todoGone", gone); store.set("todos", list); done.push("待辦");
+  }
   if (Array.isArray(o.links)) { store.set("links", o.links.slice(0, 12)); done.push("捷徑"); }
   const st = o.settings;
   if (st) {
@@ -1635,8 +1818,9 @@ function init() {
   setInterval(() => checkUpdate(false), 10 * 60 * 1000);
   checkReminders();
   checkUpdate(false);
+  sync.load().then(() => { sync.daily(); if (!$("settings").hidden) renderSettings(); });
   window.addEventListener("resize", () => { pet.resize(); pet.snapToEdge(); });
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) { checkReminders(); checkUpdate(false); pet.updateState(); dailyCheck(); twitchTick(); } });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { checkReminders(); checkUpdate(false); pet.updateState(); dailyCheck(); twitchTick(); sync.daily(); } });
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 }
 init();
