@@ -143,12 +143,155 @@ function stampTodos(next) {
   const out = next.map(t => {
     const p = prev.get(t.id); prev.delete(t.id);
     if (!t.uid) return { ...t, uid: (p && p.uid) || newUid(), mod: t0 };
-    return !p || p.text !== t.text || !!p.done !== !!t.done || (p.due || 0) !== (t.due || 0) ? { ...t, mod: t0 } : t;
+    return !p || p.text !== t.text || !!p.done !== !!t.done || (p.due || 0) !== (t.due || 0) || String(p.pics || "") !== String(t.pics || "") ? { ...t, mod: t0 } : t;
   });
-  for (const p of prev.values()) if (p.uid) gone[p.uid] = t0;
+  for (const p of prev.values()) { if (p.uid) gone[p.uid] = t0; pics.drop(p.pics); }
   store.set("todoGone", gone);
   return out;
 }
+// 這支手機的代號（隨機 4 個字，只用來標示「圖片在哪一台」）
+const devId = () => { let v = store.get("devId", ""); if (!v) { v = newUid().slice(0, 4); store.set("devId", v); } return v; };
+
+// ================= 記事附的圖（只存在這支手機的 IndexedDB，不會上傳） =================
+const PIC_MAX = 9;
+const loadImg = url => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("讀不到這張圖")); im.src = url; });
+const pics = {
+  _url: new Map(),
+  /** 把選到的檔案整理成 {full, thumb, url}：太大的縮到 1600px，照片會自動轉正 */
+  async read(file) {
+    const src = URL.createObjectURL(file);
+    try {
+      const im = await loadImg(src), w = im.naturalWidth, h = im.naturalHeight;
+      if (!w || !h) throw new Error("讀不到這張圖");
+      const draw = (max, type, q) => new Promise((res, rej) => {
+        const k = Math.min(1, max / Math.max(w, h)), c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+        const g = c.getContext("2d"); g.imageSmoothingQuality = "high";
+        if (type === "image/jpeg") { g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); }
+        g.drawImage(im, 0, 0, c.width, c.height);
+        c.toBlob(b => { c.width = c.height = 0; b ? res(b) : rej(new Error("圖片處理失敗")); }, type, q);
+      });
+      const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+      const gif = head[0] === 0x47 && head[1] === 0x49, png = head[0] === 0x89 && head[1] === 0x50;
+      // 小的 PNG（截圖）、GIF 照原檔存，字才會清楚、動圖才會動
+      const keep = (gif && file.size < 5e6) || (png && file.size < 1.5e6 && Math.max(w, h) <= 3000);
+      const full = keep ? new Blob([await file.arrayBuffer()], { type: gif ? "image/gif" : "image/png" }) : await draw(1600, "image/jpeg", 0.86);
+      const thumb = await draw(220, png || gif ? "image/png" : "image/jpeg", 0.82);
+      return { full, thumb, url: URL.createObjectURL(thumb) };
+    } finally { URL.revokeObjectURL(src); }
+  },
+  /** 讀一批檔案進 list（畫面上的草稿），回傳讀不到的張數 */
+  async readAll(files, list) {
+    let bad = 0;
+    for (const f of files) {
+      if (list.length >= PIC_MAX) { toast(`一件記事最多 ${PIC_MAX} 張圖`, 2600); break; }
+      try { list.push(await this.read(f)); } catch { bad++; }
+    }
+    if (bad) toast(bad === 1 ? "有一張圖讀不到，換成 JPG 或 PNG 再試" : `有 ${bad} 張讀不到`, 3000);
+    return bad;
+  },
+  async save(p) {
+    const k = newUid();
+    try { await db.put("note_" + k, p.full); await db.put("thumb_" + k, p.thumb); }
+    catch (e) { await db.del("note_" + k).catch(() => {}); throw new Error(e && e.name === "QuotaExceededError" ? "手機空間不夠，圖片存不進去" : "圖片存不進去，再試一次"); }
+    if (p.url) this._url.set(k, p.url);
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    return k;
+  },
+  drop(keys) {
+    for (const k of keys || []) {
+      db.del("note_" + k).catch(() => {}); db.del("thumb_" + k).catch(() => {});
+      const u = this._url.get(k); if (u) { URL.revokeObjectURL(u); this._url.delete(k); }
+    }
+  },
+  async thumb(k) {
+    if (this._url.has(k)) return this._url.get(k);
+    const b = (await db.get("thumb_" + k).catch(() => null)) || (await db.get("note_" + k).catch(() => null));
+    if (!b) return "";
+    const u = URL.createObjectURL(b); this._url.set(k, u); return u;
+  },
+  full: k => db.get("note_" + k).catch(() => null),
+  /** 沒有記事在用的圖清掉 */
+  async sweep() {
+    const used = new Set(store.get("todos", []).flatMap(t => t.pics || []));
+    for (const k of await db.keys().catch(() => [])) { const m = /^(?:note|thumb)_(.+)$/.exec(k); if (m && !used.has(m[1])) await db.del(k); }
+  }
+};
+const farCount = t => Object.values(t.far || {}).reduce((a, b) => a + b, 0);
+const picWord = n => n > 1 ? n + " 張圖" : "圖片";
+// 選照片或拍照（iPhone 會問要拍照還是選照片）
+function choosePics() {
+  return new Promise(res => {
+    const i = el("input", { type: "file", accept: "image/*", multiple: true, style: "display:none" });
+    i.addEventListener("change", () => { res([...i.files]); i.remove(); });
+    i.addEventListener("cancel", () => { res([]); i.remove(); });
+    document.body.append(i); i.click();
+  });
+}
+// 可以刪掉的縮圖列；items 是 {url} 或已經存好的編號
+function picStrip(items, onDel) {
+  return el("div", { class: "pics" }, ...items.map((p, i) => {
+    const im = el("img", { alt: "附的圖片 " + (i + 1) });
+    if (typeof p === "string") pics.thumb(p).then(u => { if (u) im.src = u; }); else im.src = p.url;
+    return el("div", { class: "pic" }, im, el("button", { class: "x", "aria-label": "拿掉這張圖", text: "✕", onclick: () => onDel(i) }));
+  }));
+}
+
+// ================= 分類與搜尋（電腦版、網頁版、Android 的規則一樣，改這裡另外兩個也要改） =================
+const TLDS = new Set("com net org tw jp cn hk kr us uk eu io gg tv me cc co app dev xyz be ly ai fm live shop store site online link page club info edu gov".split(" "));
+const urlChar = c => c > " " && c < "\u2E80" && !"<>\"'|\\^`{}\u201C\u201D\u2018\u2019\u2026".includes(c);
+const hostChar = c => (c >= "a" && c <= "z") || (c >= "0" && c <= "9") || c === "-" || c === ".";
+function findUrls(t) {
+  const out = [], low = t.toLowerCase(), n = t.length;
+  if (low.length !== n) return out;
+  let i = 0;
+  while (i < n) {
+    const scheme = low.startsWith("http://", i) || low.startsWith("https://", i);
+    let h0 = i, e = i;
+    if (scheme) h0 = e = low.indexOf("//", i) + 2;
+    else {
+      // 沒打 https:// 的：www.xxx.yyy，或結尾是常見網域（twitch.tv/leihustore）；email 不算
+      const p = i ? low[i - 1] : " ";
+      if (!hostChar(low[i]) || low[i] === "." || low[i] === "-" || hostChar(p) || p === "@" || p === "/" || p === "_") { i++; continue; }
+    }
+    while (e < n && hostChar(low[e])) e++;
+    let he = e; while (he > h0 && (low[he - 1] === "." || low[he - 1] === "-")) he--;
+    const host = low.slice(h0, he), dot = host.lastIndexOf(".");
+    let ok = dot > 0 && !host.includes("..");
+    if (ok && !scheme) ok = ((host.startsWith("www.") && dot > 4) || TLDS.has(host.slice(dot + 1))) && !(e < n && (low[e] === "@" || low[e] === "_"));
+    if (!ok) { i = Math.max(e, i + 1); continue; }
+    e = he;
+    if (e < n && "/?#:".includes(t[e])) while (e < n && urlChar(t[e])) e++;
+    while (e > he) {   // 句尾的標點不算在網址裡；括號成對的留著
+      const c = t[e - 1], x = t.slice(i, e);
+      if (c === ")" && x.split("(").length >= x.split(")").length) break;
+      if (!".,;:!?)]".includes(c)) break;
+      e--;
+    }
+    out.push({ at: i, len: e - i, url: (scheme ? "" : "https://") + t.slice(i, e) });
+    i = e;
+  }
+  return out;
+}
+const urlHost = u => u.replace(/^https?:\/\//i, "").split(/[/?#]/)[0].toLowerCase().replace(/^www\./, "");
+function noteShow(t) {   // 清單裡很長的網址縮短一點
+  let r = "", at = 0;
+  for (const u of findUrls(t)) {
+    let x = t.substr(u.at, u.len);
+    if (x.length > 38) { x = u.url.replace(/^https?:\/\/(www\.)?/i, ""); if (x.length > 34) x = x.slice(0, 33) + "…"; }
+    r += t.slice(at, u.at) + x; at = u.at + u.len;
+  }
+  return r + t.slice(at);
+}
+const NOTE_KINDS = [["all", "全部"], ["pic", "圖片"], ["url", "網址"], ["text", "文字"]];
+function noteIs(t, kind) {
+  const pic = !!(t.pics && t.pics.length) || farCount(t) > 0;
+  if (kind === "pic") return pic;
+  if (kind === "url") return findUrls(t.text).length > 0;
+  if (kind === "text") return !pic && !findUrls(t.text).length;
+  return true;
+}
+const noteMatch = (t, q) => { const x = t.text.toLowerCase(); return q.toLowerCase().split(/\s+/).every(w => x.includes(w)); };
 const isLive = () => now() - S.liveSince < LIVE_SHOW_MS;
 const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
@@ -650,7 +793,7 @@ function checkReminders() {
   for (const t of list) {
     if (!t.done && t.due && !t.notified && t.due <= now()) {
       t.notified = true; changed = true;
-      remind(t.text);
+      remind(noteShow(t.text));
     }
   }
   if (changed) S.todos = list;
@@ -973,6 +1116,8 @@ function pickDue(initial) {
 // ================= 待辦清單泡泡（點上方「待辦」叫出來） =================
 // 版本更新記錄（新的放最上面）
 const CHANGELOG = [
+  ["1.4.0", ["記事可以附圖片：按輸入框裡的 🖼 拍照或選照片，點縮圖看大圖（圖片只存在這支手機）",
+    "記事可以搜尋，並自動分成圖片、網址、文字", "內容有網址的記事，點一下就能打開網站", "小抄裡按 ✏️ 就能改待辦"]],
   ["1.3.7", ["iPhone：「小夥伴提醒」捷徑換成更直接的新版"]],
   ["1.3.6", ["Android：修正設定頁設提醒時間時，月曆有些月份只顯示第一排、按鈕不見"]],
   ["1.3.5", ["Android：修正換字型後，選項的圓點消失", "設定右上角顯示目前的版本", "內容更新顯示目前的台詞版本"]],
@@ -1023,14 +1168,16 @@ const todoBubble = {
       const late = t.due && t.due < now();
       lst.append(el("div", { class: "ti" },
         el("div", { class: "tx", role: "button", "aria-label": "編輯「" + t.text + "」", onclick: () => editTodo(t.id) },
-          el("div", { text: t.text }),
-          t.due ? el("div", { class: "s" + (late ? " late" : ""), text: (late ? "⚠ 已過期 " : "⏰ ") + fmtTime(t.due) }) : null),
+          el("div", { text: noteShow(t.text) }),
+          t.due ? el("div", { class: "s" + (late ? " late" : ""), text: (late ? "⚠ 已過期 " : "⏰ ") + fmtTime(t.due) }) : null,
+          noteExtras(t, true)),
         el("button", { class: "ok", "aria-label": "完成「" + t.text + "」", text: "✓", onclick: () => {
           S.todos = S.todos.map(x => x.id === t.id ? { ...x, done: true } : x);
           refreshIndicators(); this.show(); pet.bounce();
         } }),
         el("button", { "aria-label": "刪除「" + t.text + "」", text: "🗑", onclick: () => {
-          S.todos = S.todos.filter(x => x.id !== t.id); refreshIndicators(); this.show();
+          if (!deleteTodo(t)) return;
+          refreshIndicators(); this.show();
         } })));
     }
     box.append(lst);
@@ -1058,36 +1205,212 @@ todoBubble.el.addEventListener("pointerdown", e => { e.stopPropagation(); todoBu
 todoBubble.el.addEventListener("scroll", () => todoBubble.arm(), true);
 
 // 編輯一件待辦：改內容、改提醒、刪除
-async function editTodo(id) {
+async function editTodo(id, after) {
   const t = S.todos.find(x => x.id === id); if (!t) return;
   todoBubble.arm();
+  let list = (t.pics || []).slice();          // 已經存好的是編號，剛加的是 {full, thumb, url}
   let due = t.due || null;
   const wrap = el("div", { class: "modalwrap", style: "z-index:44" });
   const box = el("div", { class: "modal", style: "text-align:left;max-width:360px", role: "dialog", "aria-label": "編輯待辦" });
   const input = el("input", { type: "text", value: t.text, "aria-label": "待辦內容" });
   const dueT = el("div", { style: "flex:1;font-size:14px" });
   const show = () => { const late = due && due <= now(); dueT.textContent = due ? (late ? "⚠ 已過期 " : "⏰ ") + fmtTime(due) : "沒有提醒"; dueT.style.color = late ? "var(--danger)" : due ? "var(--y)" : "var(--sub)"; };
-  const close = () => { wrap.remove(); if (todoBubble.visible) todoBubble.show(); };
+  const close = () => { wrap.remove(); if (todoBubble.visible) todoBubble.show(); if (after) after(); };
+  const strip = el("div");
+  const showPics = () => {
+    strip.textContent = "";
+    if (list.length) strip.append(picStrip(list, i => { list.splice(i, 1); showPics(); }));
+    const f = farCount(t);
+    if (f) strip.append(el("p", { class: "note", text: `🖼 另一台裝置上有 ${picWord(f)}` }));
+    if (list.length < PIC_MAX) strip.append(el("button", { class: "btn small", style: "margin-top:8px", text: "🖼 加圖片（拍照或選照片）", onclick: async () => { const fs = await choosePics(); if (fs.length) { await pics.readAll(fs, list); showPics(); } } }));
+  };
+  input.addEventListener("paste", e => { const fs = pastedPics(e); if (fs) pics.readAll(fs, list).then(showPics); });
   box.append(el("div", { style: "color:var(--y);font-size:17px", text: "✏️ 編輯待辦" }), input,
     el("div", { style: "display:flex;gap:8px;align-items:center;margin-top:8px" }, dueT,
       el("button", { class: "btn small", text: "⏰ 改時間", onclick: async () => { const v = await pickDue(due); if (v !== undefined) { due = v; show(); } } })),
+    strip,
     IS_IOS ? el("button", { class: "btn full", text: "📲 交給 iPhone 提醒事項", onclick: () => {
       if (!due || due <= now()) { toast("先設一個還沒到的提醒時間"); return; }
       sendToIOS(input.value.trim() || t.text, due);
-    } }) : null,
+    } }) : "",
     el("div", { style: "display:flex;gap:8px;margin-top:12px" },
-      el("button", { class: "btn", style: "flex:1;color:var(--danger)", text: "刪除", onclick: () => { S.todos = S.todos.filter(x => x.id !== id); refreshIndicators(); close(); } }),
+      el("button", { class: "btn", style: "flex:1;color:var(--danger)", text: "刪除", onclick: () => { if (!deleteTodo(t)) return; refreshIndicators(); close(); } }),
       el("button", { class: "btn", style: "flex:1", text: "取消", onclick: close }),
-      el("button", { class: "btn primary", style: "flex:1", text: "儲存", onclick: () => {
+      el("button", { class: "btn primary", style: "flex:1", text: "儲存", onclick: async e => {
         const tx = input.value.trim(); if (!tx) { toast("內容不能是空的"); return; }
         if (due && due <= now() && due !== t.due) { toast("提醒時間已經過了，請重選"); return; }
-        S.todos = S.todos.map(x => x.id === id ? { ...x, text: tx, due, notified: due === t.due ? x.notified : false } : x);
+        e.target.disabled = true;
+        const keys = [];
+        try { for (const p of list) keys.push(typeof p === "string" ? p : await pics.save(p)); }
+        catch (err) { pics.drop(keys.filter(k => !(t.pics || []).includes(k))); toast(err.message, 3000); e.target.disabled = false; return; }
+        const old = t.pics || [];
+        S.todos = S.todos.map(x => { if (x.id !== id) return x; const n = { ...x, text: tx, due, notified: due === t.due ? x.notified : false, pics: keys }; if (!keys.length) delete n.pics; return n; });
+        pics.drop(old.filter(k => !keys.includes(k)));
         refreshIndicators(); close(); toast("改好了！");
       } })));
-  show();
+  show(); showPics();
   wrap.append(box);
   wrap.addEventListener("click", e => { if (e.target === wrap) close(); });
   document.body.append(wrap);
+}
+const pastedPics = e => { const fs = [...(e.clipboardData ? e.clipboardData.files : [])].filter(f => f.type.startsWith("image/")); if (!fs.length) return null; e.preventDefault(); return fs; };
+/** 刪掉一件；有附圖的先問，刪掉就救不回來了。有刪回 true */
+function deleteTodo(t) {
+  const n = (t.pics || []).length, f = sync.on() ? farCount(t) : 0;
+  if (n || f) {
+    const m = n && f ? `附的 ${n} 張圖會一起刪掉，另一台裝置上的 ${f} 張也會，刪了就找不回來。` : n ? `附的 ${n} 張圖會一起刪掉，刪了就找不回來。` : `這件記事在另一台裝置上附了 ${f} 張圖，同步後那邊的圖也會一起刪掉。`;
+    if (!confirm("刪除這件記事？\n" + m)) return false;
+  }
+  S.todos = S.todos.filter(x => x.id !== t.id);
+  return true;
+}
+/** 記事下面的連結、縮圖、「圖片在另一台」；沒有就回 null */
+function noteExtras(t, small) {
+  const urls = findUrls(t.text).slice(0, 3), ps = t.pics || [], f = farCount(t);
+  if (!urls.length && !ps.length && !f) return null;
+  const box = el("div", { class: "extras" + (small ? " small" : ""), onclick: e => e.stopPropagation() });
+  if (urls.length) box.append(el("div", { class: "links" }, ...urls.map(u => el("a", { href: u.url, target: "_blank", rel: "noopener", text: "🔗 " + urlHost(u.url) }))));
+  if (ps.length) {
+    const max = 4, show = ps.slice(0, max);
+    box.append(el("div", { class: "pics" }, ...show.map((k, i) => {
+      const im = el("img", { alt: "" }); pics.thumb(k).then(u => { if (u) im.src = u; });
+      const more = i === max - 1 && ps.length > max ? el("span", { class: "n", text: "+" + (ps.length - max + 1) }) : null;
+      return el("button", { class: "pic", "aria-label": `看第 ${i + 1} 張圖`, onclick: () => viewer.open(t.id, i) }, im, more);
+    })));
+  }
+  if (f) box.append(el("div", { class: "far", text: ps.length ? `🖼 另一台裝置還有 ${f} 張圖` : `🖼 ${picWord(f)}在另一台裝置` }));
+  return box;
+}
+
+// ================= 看大圖：兩指放大、拖著移動、左右滑換張 =================
+const viewer = {
+  async open(id, idx) {
+    const t = S.todos.find(x => x.id === id); if (!t || !(t.pics || []).length) return;
+    todoBubble.arm();
+    let i = clamp(idx, 0, t.pics.length - 1), url = "", blob = null, z = 1, x = 0, y = 0;
+    const im = el("img", { alt: t.text, draggable: "false" }), cap = el("div", { class: "cap" });
+    const area = el("div", { class: "area" }, im);
+    const close = () => { wrap.remove(); document.removeEventListener("keydown", key); if (url) URL.revokeObjectURL(url); if (todoBubble.visible) todoBubble.arm(); };
+    const put = () => {
+      const mw = Math.max(0, (im.offsetWidth * z - area.clientWidth) / 2), mh = Math.max(0, (im.offsetHeight * z - area.clientHeight) / 2);
+      x = clamp(x, -mw, mw); y = clamp(y, -mh, mh);
+      im.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
+    };
+    const load = async () => {
+      const k = t.pics[i]; z = 1; x = y = 0;
+      cap.textContent = (t.pics.length > 1 ? `${i + 1} / ${t.pics.length}　` : "") + noteShow(t.text);
+      blob = await pics.full(k); if (t.pics[i] !== k) return;
+      if (url) URL.revokeObjectURL(url);
+      url = blob ? URL.createObjectURL(blob) : ""; im.style.transform = "";
+      if (url) im.src = url; else { im.removeAttribute("src"); cap.textContent = "讀不到這張圖"; }
+    };
+    const go = d => { if (t.pics.length > 1) { i = (i + d + t.pics.length) % t.pics.length; load(); } };
+    const key = e => { if (e.key === "Escape") close(); else if (e.key === "ArrowLeft") go(-1); else if (e.key === "ArrowRight") go(1); };
+    const share = async () => {
+      if (!blob) return;
+      const f = new File([blob], `記事圖片${i + 1}.${blob.type === "image/png" ? "png" : blob.type === "image/gif" ? "gif" : "jpg"}`, { type: blob.type });
+      if (navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch {} return; }
+      const a = el("a", { href: url, download: f.name }); document.body.append(a); a.click(); a.remove();
+    };
+    const del = () => {
+      if (!confirm("刪除這張圖？\n刪掉就找不回來了，記事的文字會留著。")) return;
+      const k = t.pics[i]; t.pics = t.pics.filter(p => p !== k);
+      S.todos = S.todos.map(q => { if (q.id !== id) return q; const n = { ...q, pics: t.pics }; if (!t.pics.length) delete n.pics; return n; });
+      pics.drop([k]);
+      if (!$("panelWrap").hidden) openPanel(); if (!$("settings").hidden) renderSettings(); if (todoBubble.visible) todoBubble.show();
+      if (!t.pics.length) close(); else { i = Math.min(i, t.pics.length - 1); load(); }
+    };
+    // 手勢
+    const pt = new Map(); let g = null, lastTap = 0;
+    const mid = () => { const [a, b] = [...pt.values()]; return b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 } : { x: a.x, y: a.y, d: 0 }; };
+    const start = () => { g = pt.size ? { ...mid(), z, ox: x, oy: y, moved: g ? g.moved : false } : null; };
+    area.addEventListener("pointerdown", e => { pt.set(e.pointerId, { x: e.clientX, y: e.clientY }); try { area.setPointerCapture(e.pointerId); } catch {} if (pt.size === 1) g = null; start(); });
+    area.addEventListener("pointermove", e => {
+      if (!pt.has(e.pointerId) || !g) return;
+      pt.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const m = mid(); if (Math.hypot(m.x - g.x, m.y - g.y) > 8) g.moved = true;
+      if (pt.size > 1) {
+        const r = area.getBoundingClientRect(), cx = g.x - r.left - r.width / 2, cy = g.y - r.top - r.height / 2, nz = clamp(g.z * m.d / g.d, 1, 6);
+        x = cx - (cx - g.ox) * nz / g.z + m.x - g.x; y = cy - (cy - g.oy) * nz / g.z + m.y - g.y; z = nz; g.moved = true; put();
+      } else if (z > 1) { x = g.ox + m.x - g.x; y = g.oy + m.y - g.y; put(); }
+      else im.style.transform = `translateX(${m.x - g.x}px)`;
+    });
+    const up = e => {
+      if (!pt.has(e.pointerId)) return;
+      const dx = g && pt.size === 1 ? pt.get(e.pointerId).x - g.x : 0, moved = g && g.moved;
+      pt.delete(e.pointerId);
+      if (pt.size) { start(); return; }
+      if (z <= 1.02) { z = 1; if (Math.abs(dx) > 60 && t.pics.length > 1) { go(dx < 0 ? 1 : -1); return; } im.style.transform = ""; x = y = 0; }
+      if (!moved) {
+        if (now() - lastTap < 300) { z = z > 1 ? 1 : 2.5; if (z === 1) x = y = 0; put(); lastTap = 0; } else lastTap = now();
+      }
+    };
+    area.addEventListener("pointerup", up); area.addEventListener("pointercancel", up);
+    area.addEventListener("wheel", e => { e.preventDefault(); z = clamp(z * (e.deltaY < 0 ? 1.2 : 1 / 1.2), 1, 6); put(); }, { passive: false });
+    const wrap = el("div", { class: "viewer", role: "dialog", "aria-label": "看圖片" },
+      el("div", { class: "vhead" }, cap, el("button", { class: "iconbtn", "aria-label": "關閉", text: "✕", onclick: close })), area,
+      el("div", { class: "vfoot" },
+        t.pics.length > 1 ? el("button", { class: "btn", "aria-label": "上一張", text: "‹", onclick: () => go(-1) }) : null,
+        el("button", { class: "btn", style: "flex:1", text: "儲存／分享", onclick: share }),
+        el("button", { class: "btn", style: "flex:1;color:var(--danger)", text: "刪除", onclick: del }),
+        t.pics.length > 1 ? el("button", { class: "btn", "aria-label": "下一張", text: "›", onclick: () => go(1) }) : null));
+    document.addEventListener("keydown", key);
+    document.body.append(wrap); load();
+  }
+};
+
+// ================= 記事清單：分類、搜尋 =================
+const newFilter = () => ({ kind: "all", find: false, q: "" });
+/** f 記住選了哪個分類、搜尋什麼；limit 是平常最多列幾件（找東西時不限制） */
+function noteBrowser(f, limit, rerender) {
+  const box = el("div"), chips = el("div", { class: "chips notechips" }), findBox = el("div"), lst = el("div");
+  const list = () => {
+    lst.textContent = "";
+    const on = f.kind !== "all" || !!f.q.trim();
+    const all = S.todos.slice().sort((a, b) => a.done - b.done || (a.due || 9e15) - (b.due || 9e15)).filter(t => !on || (noteIs(t, f.kind) && noteMatch(t, f.q.trim())));
+    const show = on || !limit ? all : all.slice(0, limit);
+    for (const t of show) lst.append(todoRow(t, rerender));
+    if (f.q.trim() && all.length) lst.append(el("p", { class: "note", text: `找到 ${all.length} 件` }));
+    if (!all.length) lst.append(el("p", { class: "note", text: f.q.trim() ? `找不到「${f.q.trim()}」` + (f.kind === "all" ? "" : "，換成「全部」再找找看")
+      : f.kind === "pic" ? "還沒有圖片記事。按輸入框裡的 🖼 就能拍照或選照片" : f.kind === "url" ? "還沒有網址記事。內容裡有網址就會自動歸在這裡" : f.kind === "text" ? "沒有純文字的記事" : "目前沒有待辦，好棒！" }));
+    if (show.length < all.length) lst.append(el("p", { class: "note", text: `還有 ${all.length - show.length} 件，按 🔍 搜尋或到設定看全部` }));
+  };
+  const head = () => {
+    chips.textContent = ""; findBox.textContent = "";
+    if (!S.todos.length && f.kind === "all" && !f.find) return;
+    for (const [k, name] of NOTE_KINDS) {
+      const n = k === "all" ? 0 : S.todos.filter(t => noteIs(t, k)).length;
+      chips.append(el("button", { class: f.kind === k ? "sel" : "", "aria-pressed": String(f.kind === k), text: name + (n ? " " + n : ""), onclick: () => { f.kind = f.kind === k ? "all" : k; head(); list(); } }));
+    }
+    chips.append(el("button", { class: "find" + (f.find ? " sel" : ""), "aria-label": "搜尋記事", text: "🔍", onclick: () => { f.find = !f.find; f.q = ""; head(); list(); const i = findBox.querySelector("input"); if (i) i.focus(); } }));
+    if (f.find) {
+      const i = el("input", { type: "text", placeholder: "搜尋記事", value: f.q, enterkeyhint: "search", autocomplete: "off", "aria-label": "搜尋記事" });
+      i.addEventListener("input", () => { f.q = i.value; list(); });
+      i.addEventListener("keydown", e => { if (e.key === "Enter") i.blur(); });
+      findBox.append(el("div", { class: "infield" }, i, el("button", { "aria-label": "關閉搜尋", text: "✕", onclick: () => { f.find = false; f.q = ""; head(); list(); } })));
+    }
+  };
+  head(); list();
+  box.append(chips, findBox, lst);
+  return box;
+}
+/** 輸入框裡面右邊放一個 🖼；d.pics 是還沒存的圖 */
+function picInput(input, d, changed) {
+  const add = async fs => { if (!fs.length) return; await pics.readAll(fs, d.pics); changed(); };
+  input.addEventListener("paste", e => { const fs = pastedPics(e); if (fs) add(fs); });
+  return el("div", { class: "infield" }, input, el("button", { "aria-label": "附上圖片（拍照或選照片）", text: "🖼", onclick: async () => add(await choosePics()) }));
+}
+/** 新增一件（含圖片）；成功回 true */
+async function addNote(text, due, list) {
+  if (!text && !list.length) return false;
+  const keys = [];
+  try { for (const p of list) keys.push(await pics.save(p)); }
+  catch (e) { pics.drop(keys); toast(e.message, 3000); return false; }
+  const t = { id: now(), text: text || "圖片 " + fmtTime(now()), done: false, due: due || null };
+  if (keys.length) t.pics = keys;
+  S.todos = [...S.todos, t];
+  if (due && S.iosAuto) sendToIOS(t.text, due);
+  return true;
 }
 
 // ================= 點兩下的選單 =================
@@ -1157,7 +1480,7 @@ function sortableGrid(grid, onDone) {
   grid.addEventListener("contextmenu", e => e.preventDefault());
 }
 function openPanel() {
-  const p = $("panel"); p.textContent = "";
+  const p = $("panel"), keep = $("panelWrap").hidden ? 0 : p.scrollTop; p.textContent = "";
   p.append(el("div", { class: "sheethead" },
     el("span", { class: "t", text: "⚡ 小夥伴的小抄" }),
     el("button", { class: "iconbtn", "aria-label": "關閉", text: "✕", onclick: closePanel })));
@@ -1169,33 +1492,32 @@ function openPanel() {
     if (!$("panelWrap").hidden) openPanel();
   } }) : null;
   p.append(el("div", { style: "display:flex;align-items:center" }, el("h3", { style: "flex:1", text: "待辦" }), syncBtn));
-  const input = el("input", { type: "text", placeholder: "新增待辦…", enterkeyhint: "done", value: panelDraft.text });
+  const input = el("input", { type: "text", placeholder: panelDraft.pics.length ? "幫圖片寫點說明…" : "新增待辦…", enterkeyhint: "done", value: panelDraft.text });
   input.addEventListener("input", () => { panelDraft.text = input.value; });
-  const add = () => {
-    const t = input.value.trim(); if (!t) return;
+  const add = async () => {
+    const t = input.value.trim(); if (!t && !panelDraft.pics.length) return;
     const due = panelDraft.due;
-    if (due && due <= now()) { bubble.show("提醒時間已經過了，重選一下吧", 2500); return; }
-    S.todos = [...S.todos, { id: now(), text: t, done: false, due: due || null }];
-    if (due && S.iosAuto) sendToIOS(t, due);
+    if (due && due <= now()) { toast("提醒時間已經過了，重選一下吧", 2500); return; }
+    const list = panelDraft.pics; panelDraft.pics = [];
+    if (!await addNote(t, due, list)) { panelDraft.pics = list; return; }
     panelDraft.text = ""; panelDraft.due = null;
     openPanel(); bubble.show(due ? "收到！時間到我會提醒你" : "收到！記下來了", 2000);
   };
   input.addEventListener("keydown", e => { if (e.key === "Enter") add(); });
-  p.append(el("div", { style: "display:flex;gap:8px" }, input,
+  p.append(el("div", { style: "display:flex;gap:8px" }, picInput(input, panelDraft, openPanel),
     el("button", { class: "btn", "aria-label": "設提醒時間", text: "⏰", onclick: async () => {
       const v = await pickDue(panelDraft.due);
       if (v === undefined) return;
       panelDraft.due = v;
-      if (input.value.trim()) add();   // 有寫內容就直接加進待辦
+      if (input.value.trim() || panelDraft.pics.length) add();   // 有寫內容就直接加進待辦
       else openPanel();
     } }),
     el("button", { class: "btn", "aria-label": "新增", text: "＋", onclick: add })));
+  if (panelDraft.pics.length) p.append(picStrip(panelDraft.pics, i => { URL.revokeObjectURL(panelDraft.pics[i].url); panelDraft.pics.splice(i, 1); openPanel(); }));
   if (panelDraft.due) p.append(el("div", { style: "display:flex;align-items:center;margin-top:4px" },
     el("span", { style: "flex:1;color:var(--y);font-size:13px", text: "⏰ " + fmtTime(panelDraft.due) }),
     el("button", { class: "linkbtn", style: "font-size:13px", text: "✕ 不提醒", onclick: () => { panelDraft.due = null; openPanel(); } })));
-  const todos = S.todos.slice().sort((a, b) => a.done - b.done || (a.due || 9e15) - (b.due || 9e15));
-  if (!todos.length) p.append(el("p", { class: "note", text: "目前沒有待辦，好棒！" }));
-  for (const t of todos.slice(0, 12)) p.append(todoRow(t, () => openPanel()));
+  p.append(noteBrowser(panelFilter, 12, () => openPanel()));
 
   p.append(el("h3", { text: "捷徑" }));
   const links = S.links;
@@ -1215,9 +1537,11 @@ function openPanel() {
   p.append(el("div", { class: "btnrow" },
     el("button", { class: "btn", text: "⚙ 編輯", onclick: () => { closePanel(); openSettings(); } })));
   $("panelWrap").hidden = false;
+  p.scrollTop = keep;
 }
-const panelDraft = { text: "", due: null };   // 小抄裡正在輸入的待辦
-function closePanel() { $("panelWrap").hidden = true; }
+const panelDraft = { text: "", due: null, pics: [] };   // 小抄裡正在輸入的待辦
+let panelFilter = newFilter();
+function closePanel() { $("panelWrap").hidden = true; panelFilter = newFilter(); }
 $("panelWrap").addEventListener("click", e => { if (e.target === $("panelWrap")) closePanel(); });
 
 function todoRow(t, rerender) {
@@ -1229,7 +1553,7 @@ function todoRow(t, rerender) {
   });
   const late = !t.done && t.due && t.due < now();
   const label = el("label", { class: "opt grow" }, cb,
-    el("span", {}, el("span", { class: t.done ? "done" : "", text: t.text }),
+    el("span", {}, el("span", { class: t.done ? "done" : "", text: noteShow(t.text) }),
       t.due ? el("div", { class: "sub" + (late ? " late" : "") },
         (late ? "⚠ 已過期 " : "⏰ ") + fmtTime(t.due),
         el("button", { class: "linkbtn", style: "font-size:12px;padding:2px 8px", text: "✕ 取消提醒", onclick: e => {
@@ -1238,13 +1562,14 @@ function todoRow(t, rerender) {
           S.todos = S.todos.map(x => x.id === t.id ? { ...x, due: null, notified: false } : x);
           rerender();
         } })) : null));
-  return el("div", { class: "row" }, label,
-    el("button", { class: "linkbtn", text: "刪除", onclick: () => { S.todos = S.todos.filter(x => x.id !== t.id); rerender(); } }));
+  return el("div", { class: "row noterow" }, label,
+    el("button", { class: "linkbtn plain", style: "font-size:16px", "aria-label": "編輯「" + t.text + "」", text: "✏️", onclick: () => editTodo(t.id, rerender) }),
+    el("button", { class: "linkbtn", text: "刪除", onclick: () => { if (deleteTodo(t)) rerender(); } }), noteExtras(t));
 }
 
 // ================= 設定頁 =================
 function openSettings() { renderSettings(); $("settings").hidden = false; }
-function closeSettings() { $("settings").hidden = true; refreshIndicators(); }
+function closeSettings() { $("settings").hidden = true; settingsFilter = newFilter(); refreshIndicators(); }
 $("openSettings").addEventListener("click", () => { todoBubble.hide(); openSettings(); });
 $("todoChip").addEventListener("click", () => { pet.touched(); if (todoBubble.visible) todoBubble.hide(); else todoBubble.show(); });
 function renderVoiceBtn() {
@@ -1275,6 +1600,7 @@ function radios(name, options, value, onPick) {
     return el("label", { class: "opt" }, r, el("span", { text: o }));
   }));
 }
+let settingsFilter = newFilter();
 const isStandalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 
 function renderSettings() {
@@ -1309,28 +1635,24 @@ function renderSettings() {
   const dueClear = el("button", { class: "linkbtn", style: "white-space:nowrap", hidden: true, text: "✕ 不提醒" });
   const setPending = v => { pendingDue = v; dueText.textContent = v ? "⏰ " + fmtTime(v) : "不提醒"; dueText.style.color = v ? "var(--y)" : "var(--sub)"; dueClear.hidden = !v; };
   dueClear.addEventListener("click", () => setPending(null));
-  const tList = el("div");
-  const renderTodos = () => {
-    tList.textContent = "";
-    const list = S.todos.slice().sort((a, b) => a.done - b.done || (a.due || 9e15) - (b.due || 9e15));
-    if (!list.length) tList.append(el("p", { class: "note", text: "目前沒有待辦" }));
-    for (const t of list) tList.append(todoRow(t, renderTodos));
-  };
+  const tList = el("div"), tFilter = settingsFilter, tDraft = { pics: [] }, tStrip = el("div");
+  const renderTodos = () => { tList.textContent = ""; tList.append(noteBrowser(tFilter, 0, renderTodos)); };
+  const renderStrip = () => { tStrip.textContent = ""; if (tDraft.pics.length) tStrip.append(picStrip(tDraft.pics, i => { URL.revokeObjectURL(tDraft.pics[i].url); tDraft.pics.splice(i, 1); renderStrip(); })); };
   renderTodos();
-  body.append(card("待辦清單", tIn,
+  body.append(card("待辦清單", picInput(tIn, tDraft, renderStrip), tStrip,
     el("div", { style: "display:flex;gap:8px;align-items:center;margin-top:8px" }, dueText, dueClear),
     el("button", { class: "btn full", text: "⏰ 設提醒時間", onclick: async () => {
       const v = await pickDue(pendingDue); if (v === undefined) return;
       setPending(v);
-      if (tIn.value.trim()) addBtn.click();   // 有寫內容就直接加進待辦
+      if (tIn.value.trim() || tDraft.pics.length) addBtn.click();   // 有寫內容就直接加進待辦
     } }),
-    addBtn = el("button", { class: "btn primary full", text: "新增", onclick: () => {
-      const t = tIn.value.trim(); if (!t) { toast("先輸入要做什麼"); return; }
+    addBtn = el("button", { class: "btn primary full", text: "新增", onclick: async () => {
+      const t = tIn.value.trim(); if (!t && !tDraft.pics.length) { toast("先輸入要做什麼"); return; }
       const due = pendingDue;
       if (due && due <= now()) { toast("提醒時間已經過了，請重選"); return; }
-      S.todos = [...S.todos, { id: now(), text: t, done: false, due }];
-      if (due && S.iosAuto) sendToIOS(t, due);
-      tIn.value = ""; setPending(null); renderTodos(); refreshIndicators(); bubble.show(due ? "收到！時間到我會提醒你" : "收到！記下來了", 2000);
+      const list = tDraft.pics; tDraft.pics = [];
+      if (!await addNote(t, due, list)) { tDraft.pics = list; return; }
+      tIn.value = ""; setPending(null); renderStrip(); renderTodos(); refreshIndicators(); bubble.show(due ? "收到！時間到我會提醒你" : "收到！記下來了", 2000);
     } }), el("div", { style: "margin-top:8px" }, tList)));
 
   // 待辦同步（雲端準備好才會出現）
@@ -1543,7 +1865,7 @@ function renderSettings() {
     catch (e) { toast("匯入失敗：" + (e.message || e), 3000); }
   });
   body.append(card("備份與還原",
-    el("p", { class: "note", text: "換手機或換瀏覽器前先匯出備份檔（含待辦、捷徑、設定、生日、陪伴紀錄、自選圖樣），再到新的地方匯入。" }),
+    el("p", { class: "note", text: "換手機或換瀏覽器前先匯出備份檔（含待辦和附的圖片、捷徑、設定、生日、陪伴紀錄、自選圖樣），再到新的地方匯入。" }),
     el("div", { class: "btnrow" },
       el("button", { class: "btn", text: "匯出備份", onclick: exportBackup }),
       el("button", { class: "btn", text: "匯入備份", onclick: () => imp.click() }), imp),
@@ -1555,7 +1877,7 @@ function renderSettings() {
     el("a", { class: "btn full", href: "download/", target: "_blank", rel: "noopener", style: "text-decoration:none", text: "前往 Android 版下載頁" })));
 
   body.append(card("隱私說明", el("p", { class: "note", style: "white-space:pre-line", text:
-    "・你的待辦、捷徑、設定、生日都只存在這支手機的瀏覽器裡，不會上傳。\n" +
+    "・你的待辦、記事附的圖片、捷徑、設定、生日都只存在這支手機的瀏覽器裡，不會上傳。\n" +
     (sync.ready() ? "・有打開「待辦同步」時，待辦會先在這裡加密才上傳，只有輸入同一組同步碼的裝置解得開；隨時可以停止並刪掉雲端那份。\n" : "") +
     "・「開台通知」只會查雷虎的頻道是否開台，「更新」只會下載新台詞與造型，都不會送出你的資料。\n" +
     "・交給 iPhone 提醒事項時，只會把那件待辦的內容和時間交給你手機裡的捷徑。\n" +
@@ -1608,7 +1930,13 @@ const sync = {
   async aes() { return crypto.subtle.importKey("raw", b64ToBytes(this.cfg.key), "AES-GCM", false, ["encrypt", "decrypt"]); },
   pack() {
     const todos = store.get("todos", []).filter(t => t.uid).sort((a, b) => a.uid < b.uid ? -1 : 1)
-      .map(t => ({ u: t.uid, t: t.text, d: !!t.done, due: t.due || 0, m: t.mod || 0 }));
+      .map(t => {
+        const o = { u: t.uid, t: t.text, d: !!t.done, due: t.due || 0, m: t.mod || 0 }, p = {}, me = devId(), n = (t.pics || []).length;
+        const all = { ...(t.far || {}), [me]: n };        // 圖片不上傳，只告訴其他裝置「哪一台有幾張」
+        for (const k of Object.keys(all).sort()) if (all[k] > 0) p[k] = all[k];
+        if (Object.keys(p).length) o.p = p;
+        return o;
+      });
     const g = store.get("todoGone", {}), gone = {};
     for (const k of Object.keys(g).sort()) gone[k] = g[k];
     return JSON.stringify({ v: 1, todos, gone });
@@ -1617,6 +1945,7 @@ const sync = {
   merge(text) {
     const o = JSON.parse(text), t0 = now(), gone = store.get("todoGone", {});
     let list = store.get("todos", []), changed = false;
+    const me = devId(), far = p => { const f = {}; for (const [k, n] of Object.entries(p || {})) if (k !== me && n > 0) f[k] = n; return Object.keys(f).length ? f : undefined; };
     for (const r of o.todos || []) {
       if (!r.u) continue;
       if (gone[r.u] != null) { if (gone[r.u] >= r.m) continue; delete gone[r.u]; }
@@ -1624,16 +1953,17 @@ const sync = {
       if (mine) {
         if (r.m <= (mine.mod || 0)) continue;
         if ((mine.due || null) !== due) mine.notified = !!due && due <= t0;
-        Object.assign(mine, { text: String(r.t || ""), done: !!r.d, due, mod: r.m });
+        Object.assign(mine, { text: String(r.t || ""), done: !!r.d, due, mod: r.m, far: far(r.p) });
+        if (((r.p || {})[me] || 0) !== (mine.pics || []).length) mine.mod = Math.max(t0, r.m + 1);     // 另一台不知道這裡有圖：補上去
       } else {
         let id = r.m || t0; while (list.some(t => t.id === id)) id++;
-        list.push({ id, text: String(r.t || ""), done: !!r.d, due, notified: !!due && due <= t0, uid: r.u, mod: r.m });
+        list.push({ id, text: String(r.t || ""), done: !!r.d, due, notified: !!due && due <= t0, uid: r.u, mod: r.m, far: far(r.p) });
       }
       changed = true;
     }
     for (const [u, at] of Object.entries(o.gone || {})) {
       const mine = list.find(t => t.uid === u);
-      if (mine) { if ((mine.mod || 0) > at) continue; list = list.filter(t => t !== mine); changed = true; }
+      if (mine) { if ((mine.mod || 0) > at) continue; pics.drop(mine.pics); list = list.filter(t => t !== mine); changed = true; }
       gone[u] = Math.max(gone[u] || 0, at);
     }
     for (const u of Object.keys(gone)) if (t0 - gone[u] > 90 * 86400000) delete gone[u];
@@ -1695,7 +2025,7 @@ let syncShowCode = false;
 function syncCard() {
   const c = sync.cfg;
   const done = r => { toast(r.ok ? "待辦同步好了" : "同步失敗：" + r.msg, r.ok ? 1800 : 3500); renderSettings(); };
-  const intro = el("p", { class: "note", text: "手機、電腦用同一組同步碼，待辦就會一樣。內容會先在你的裝置上加密才上傳，雲端只看得到亂碼。捷徑和設定不會同步。" });
+  const intro = el("p", { class: "note", text: "手機、電腦用同一組同步碼，待辦就會一樣。內容會先在你的裝置上加密才上傳，雲端只看得到亂碼。捷徑、設定、記事附的圖片不會同步。" });
   if (!sync.on()) {
     const inp = el("input", { type: "text", placeholder: "輸入同步碼，例如 ABCD-EFGH-JKMN", autocapitalize: "characters", autocomplete: "off", spellcheck: "false", "aria-label": "同步碼" });
     const join = async () => { try { await sync.setCode(inp.value); } catch (e) { toast(e.message, 3500); return; } done(await sync.run()); };
@@ -1730,9 +2060,12 @@ async function exportBackup() {
   const cats = {}; for (const c of CATS) cats[c.key] = S.catOn(c.key);
   const images = {};
   for (const st of STATES) { const blob = await db.get("user_" + st.key).catch(() => null); if (blob) images[st.key] = bytesToB64(new Uint8Array(await blob.arrayBuffer())); }
+  const notePics = {};        // 記事附的圖：編號 → 圖檔
+  if (S.todos.some(t => !t.uid)) S.todos = S.todos;      // 舊資料補編號
+  for (const t of S.todos) for (const k of t.pics || []) { const b = await pics.full(k); if (b) (notePics[t.uid] = notePics[t.uid] || []).push(bytesToB64(new Uint8Array(await b.arrayBuffer()))); }
   const data = {
     app: "LeihuPet", format: 1, from: "web", exportedAt: now(),
-    todos: S.todos, links: S.links,
+    todos: S.todos.map(({ pics: _p, far: _f, ...t }) => t), notePics, links: S.links,
     settings: { todoRange: S.todoRange, remindStyle: S.remindStyle, dragMode: S.dragMode, voiceOn: S.voiceOn, size: S.size, twitchOn: S.twitchOn, cats, birthday: S.birthday || undefined },
     stats: S.stats, unlocked: store.get("unlockedSeen", []), images
   };
@@ -1747,10 +2080,16 @@ async function importBackup(text) {
   if (Array.isArray(o.todos)) {
     // 目前的先記成刪掉，再放回備份裡的
     const gone = store.get("todoGone", {}), t0 = now();
-    for (const t of store.get("todos", [])) if (t.uid) gone[t.uid] = t0;
+    for (const t of store.get("todos", [])) { if (t.uid) gone[t.uid] = t0; pics.drop(t.pics); }
+    let np = 0;
     const list = o.todos.map(t => ({ id: t.id, text: t.text, done: !!t.done, due: t.due || null, notified: !!t.due && t.due <= t0, uid: t.uid || newUid(), mod: t0 + 1 }));
-    for (const t of list) delete gone[t.uid];
-    store.set("todoGone", gone); store.set("todos", list); done.push("待辦");
+    for (const t of list) {
+      delete gone[t.uid];
+      for (const b of ((o.notePics || {})[t.uid] || []).slice(0, PIC_MAX)) {
+        try { const by = b64ToBytes(b), p = await pics.read(new Blob([by], { type: by[0] === 0x89 ? "image/png" : by[0] === 0x47 ? "image/gif" : by[0] === 0xFF ? "image/jpeg" : "image/webp" })); (t.pics = t.pics || []).push(await pics.save(p)); np++; } catch {}
+      }
+    }
+    store.set("todoGone", gone); store.set("todos", list); done.push(np ? `待辦（含 ${np} 張圖）` : "待辦");
   }
   if (Array.isArray(o.links)) { store.set("links", o.links.slice(0, 12)); done.push("捷徑"); }
   const st = o.settings;
@@ -1818,6 +2157,7 @@ function init() {
   setInterval(() => checkUpdate(false), 10 * 60 * 1000);
   checkReminders();
   checkUpdate(false);
+  setTimeout(() => pics.sweep().catch(() => {}), 15000);
   sync.load().then(() => { sync.daily(); if (!$("settings").hidden) renderSettings(); });
   window.addEventListener("resize", () => { pet.resize(); pet.snapToEdge(); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { checkReminders(); checkUpdate(false); pet.updateState(); dailyCheck(); twitchTick(); sync.daily(); } });
