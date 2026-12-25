@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#3A3F46">
 <title>發電小夥伴｜下載</title>
-<meta name="description" content="雷虎的桌面小夥伴：陪你聊天、提醒待辦、App 捷徑、開台通知、換歌時報歌名。Android App 與 iPhone 網頁版。">
+<meta name="description" content="雷虎的桌面小夥伴：陪你聊天、提醒待辦、App 捷徑、開台通知、換歌時報歌名。Android App、Windows 電腦版與 iPhone 網頁版。">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="發電小夥伴">
 <meta property="og:title" content="⚡ 發電小夥伴｜雷虎的桌面小夥伴">
-<meta property="og:description" content="陪你聊天、提醒待辦、App 捷徑、開台通知、換歌時報歌名。Android App 與 iPhone 網頁版。">
+<meta property="og:description" content="陪你聊天、提醒待辦、App 捷徑、開台通知、換歌時報歌名。Android App、Windows 電腦版與 iPhone 網頁版。">
 <meta property="og:image" content="https://leihutw.github.io/LeihuPet-web/icons/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -39,6 +39,10 @@ li { margin: 4px 0; }
 .feat li:first-child { border-top: 0; }
 .feat b { color: #FFD23F; font-weight: normal; }
 .shots { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 4px 0 8px; -webkit-overflow-scrolling: touch; }
+.wide { width: 100%; height: auto; display: block; border-radius: 14px; border: 1px solid #4A5059; margin: 4px 0 8px; }
+#dls { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+#dls .btn { margin: 0; }
+#dls .btn:not(:first-child) { background: transparent; color: #EDEFF2; border: 1px solid #6A717B; }
 .shots img { width: 62%; max-width: 230px; flex: none; border-radius: 14px; border: 1px solid #4A5059; scroll-snap-align: start; }
 details { margin-top: 8px; }
 summary { cursor: pointer; color: #FFD23F; }
@@ -50,12 +54,16 @@ footer { color: #A9B0B9; font-size: 12px; text-align: center; margin-top: 24px; 
 <header>
   <img src="../icons/icon-192.png" alt="">
   <h1>⚡ 發電小夥伴</h1>
-  <div id="ver">Android 版</div>
+  <div id="ver">Android・Windows・iPhone</div>
 </header>
 <main>
   <section class="card">
-    <h2>Android 下載</h2>
-    <a class="btn" id="dl" href="LeihuPet.apk" download>下載 Android App（APK）</a>
+    <h2>下載</h2>
+    <div id="dls">
+      <a class="btn" data-os="android" id="dl" href="LeihuPet.apk" download>🤖 下載 Android App（APK）</a>
+      <a class="btn" data-os="windows" href="LeihuPet.exe" download="發電小夥伴.exe">💻 下載 Windows 電腦版（免安裝）</a>
+      <a class="btn" data-os="ios" href="../">📱 打開 iPhone 網頁版</a>
+    </div>
     <p class="note" id="notes"></p>
   </section>
 
@@ -64,11 +72,10 @@ footer { color: #A9B0B9; font-size: 12px; text-align: center; margin-top: 24px; 
     <ul class="feat">
       <li><b>💬 陪你聊天</b>：點一下雷虎就會講話，還有節日、生日限定台詞，也能聽雷虎的配音</li>
       <li><b>📋 待辦提醒</b>：記下要做的事，時間到雷虎會提醒你</li>
-      <li><b>🖼 圖片與網址記事</b>：記事可以附照片，網址點一下就打開，還能搜尋和分類</li>
-      <li><b>🔄 待辦同步</b>：每台裝置輸入同一組同步碼，待辦就會一樣</li>
-      <li><b>🚀 App 捷徑</b>：點兩下打開小抄，常用的 App 一鍵打開，長按可以換位置</li>
+      <li><b>🖼 圖片與網址記事</b>：截圖直接貼上、網址點一下就打開，還能搜尋和分類<span class="tag">Windows</span></li>
+      <li><b>🚀 捷徑</b>：點兩下打開小抄，常用的 App 或網站一鍵打開，按住拖著就能換位置；電腦版還能放檔案和資料夾</li>
       <li><b>🔴 開台通知</b>：雷虎晚上開台時，小夥伴會通知你</li>
-      <li><b>🎵 換歌報歌名</b>：聽 Spotify、YouTube Music 時，換歌雷虎會說歌名<span class="tag">Android</span></li>
+      <li><b>🎵 換歌報歌名</b>：聽 Spotify、YouTube Music 時，換歌雷虎會說歌名<span class="tag">Android</span><span class="tag">Windows</span></li>
       <li><b>🎁 驚喜更新</b>：不定時加入新台詞和新造型，按「更新」才知道是什麼</li>
     </ul>
     <div class="shots" aria-label="畫面截圖">
@@ -101,6 +108,34 @@ footer { color: #A9B0B9; font-size: 12px; text-align: center; margin-top: 24px; 
     <p class="note">之後有新版本時，App 會自動提醒你，點下載直接安裝就會覆蓋，資料都會保留。</p>
   </section>
 
+  <section class="card" id="windows">
+    <h2>Windows 電腦版使用方式</h2>
+    <img class="wide" src="shot-pc.jpg" alt="電腦版：小抄和小夥伴" loading="lazy" width="1120" height="700">
+    <ol>
+      <li>按上面的按鈕下載「發電小夥伴.exe」，放到你想放的資料夾</li>
+      <li>點兩下就能用，不用安裝</li>
+      <li>點一下聊天、點兩下打開小抄、按右鍵有選單；可以拖著走，也可以甩出去</li>
+      <li>想要每次開機自動出現，到「設定」打開「開機時自動出現」</li>
+    </ol>
+    <details>
+      <summary>下載或打開時跳出警告？</summary>
+      <p class="note">這是個人製作的程式，沒有買數位簽章，所以瀏覽器和 Windows 會先提醒一次：</p>
+      <ol>
+        <li>瀏覽器說「不常下載」：在下載清單按「⋯」→「保留」→「仍要保留」</li>
+        <li>跳出「Windows 已保護您的電腦」：按「其他資訊」→「仍要執行」</li>
+      </ol>
+    </details>
+    <details>
+      <summary>要怎麼更新或移除？</summary>
+      <ol>
+        <li>有新版本時，設定裡會出現通知；下載新的檔案，蓋掉舊的就好，資料都會保留</li>
+        <li>更新或移除前，先在小夥伴身上按右鍵 →「結束發電小夥伴」</li>
+        <li>不想用了，把檔案刪掉就好。想連資料一起清掉，先在「設定 → 隱私說明」打開資料夾，再把裡面的東西刪除</li>
+      </ol>
+    </details>
+    <p class="note">適用 Windows 10、11（64 位元）。電腦版的「待辦同步」目前只能在電腦之間使用，手機版下次更新後就能互通。</p>
+  </section>
+
   <section class="card">
     <h2>iPhone 使用方式（網頁版）</h2>
     <ol>
@@ -123,20 +158,28 @@ footer { color: #A9B0B9; font-size: 12px; text-align: center; margin-top: 24px; 
 
   <section class="card">
     <h2>隱私說明</h2>
-    <p class="note">・你的待辦、記事附的圖片、捷徑、設定、生日都只存在你自己的手機裡，不會上傳。
+    <p class="note">・你的待辦、圖片、捷徑、設定、生日都只存在你自己的裝置裡，不會上傳。
 ・有打開「待辦同步」時，待辦會先在你的裝置上加密才上傳，只有輸入同一組同步碼的裝置解得開；隨時可以停止並刪掉雲端那份。圖片不會同步。
 ・「懸浮視窗」權限只用來讓雷虎顯示在畫面上。
 ・「通知存取權」只在打開「換歌報歌名」時需要，小夥伴只拿正在播放的歌名和歌手，不讀任何通知內容。
+・電腦版的歌名、委託帳本只在你的電腦上讀取，不會送出去；網址捷徑的小圖示會向 Google 的圖示服務查詢那個網站。
 ・「開台通知」只會查雷虎的頻道是否開台，「更新」只會下載新台詞與造型，都不會送出你的資料。
-・匿名統計：網頁版每次打開、Android 每天最多一次，會記一次「有人在用」，不含任何個人資料，只用來知道大約有多少人在用；設定裡的「隱私說明」可以關掉。</p>
+・匿名統計：網頁版每次打開、Android 和 Windows 每天最多一次，會記一次「有人在用」，不含任何個人資料，只用來知道大約有多少人在用；設定裡的「隱私說明」可以關掉。</p>
   </section>
   <footer>製作人 肯茲｜問題回報／功能建議：leihustore@gmail.com</footer>
 </main>
 <script>
-fetch("android.json?t=" + Date.now(), { cache: "no-store" }).then(r => r.json()).then(j => {
-  document.getElementById("ver").textContent = "Android 版 " + j.versionName;
-  if (j.notes) document.getElementById("notes").textContent = "這版更新：\n" + j.notes;
-}).catch(() => {});
+// 把現在這台裝置用的版本排到最上面
+const ua = navigator.userAgent, os = /Android/i.test(ua) ? "android" : /iPhone|iPad|iPod/i.test(ua) || (/Mac/.test(ua) && navigator.maxTouchPoints > 1) ? "ios" : /Windows/i.test(ua) ? "windows" : "";
+const mine = document.querySelector('[data-os="' + os + '"]'); if (mine) document.getElementById("dls").prepend(mine);
+const info = f => fetch(f + "?t=" + Date.now(), { cache: "no-store" }).then(r => r.json()).catch(() => null);
+Promise.all([info("android.json"), info("windows.json")]).then(([a, w]) => {
+  const v = [a && "Android " + a.versionName, w && "Windows " + w.versionName].filter(Boolean);
+  if (v.length) document.getElementById("ver").textContent = v.join("・");
+  const n = [a && a.notes && "Android " + a.versionName + "：" + a.notes, w && w.notes && "Windows " + w.versionName + "：" + w.notes].filter(Boolean);
+  if (os === "windows") n.reverse();
+  document.getElementById("notes").textContent = n.join("\n");
+});
 </script>
 </body>
 </html>
