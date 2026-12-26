@@ -1,6 +1,6 @@
 {
- "versionCode": 17,
- "versionName": "1.3.6",
+ "versionCode": 19,
+ "versionName": "1.4.0",
  "url": "https://leihutw.github.io/LeihuPet-web/download/",
- "notes": "修正設提醒時間時，月曆只顯示第一排、按鈕不見"
+ "notes": "記事可以附圖片、搜尋和分類，待辦還能跟電腦同步"
 }
