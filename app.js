@@ -330,12 +330,25 @@ function activeSkinId() {
 }
 const officialKey = st => { const id = activeSkinId(); return id ? "skin_" + id + "_" + st : null; };
 
+const ready = {};
+/** 太大的 PNG 先縮成顯示需要的大小（GIF 會動，保持原樣），拖曳時才不會拖慢 */
+async function fitImage(blob, max = 600) {
+  if (blob.type === "image/gif") return blob;
+  const url = URL.createObjectURL(blob);
+  try {
+    const im = new Image(); im.src = url; await im.decode();
+    const big = Math.max(im.naturalWidth, im.naturalHeight); if (big <= max) return blob;
+    const c = document.createElement("canvas"); c.width = Math.round(im.naturalWidth * max / big); c.height = Math.round(im.naturalHeight * max / big);
+    const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(im, 0, 0, c.width, c.height);
+    return await new Promise(res => c.toBlob(b => res(b || blob), "image/png"));
+  } catch { return blob; } finally { URL.revokeObjectURL(url); }
+}
 async function loadImages() {
   for (const k of Object.keys(imageURLs)) { if (imageURLs[k].startsWith("blob:")) URL.revokeObjectURL(imageURLs[k]); delete imageURLs[k]; }
   for (const st of STATES) {
     const ok = officialKey(st.key);
     const blob = (await db.get("user_" + st.key).catch(() => null)) || (ok ? await db.get(ok).catch(() => null) : null);
-    if (blob) imageURLs[st.key] = URL.createObjectURL(blob);
+    if (blob) imageURLs[st.key] = URL.createObjectURL(await fitImage(blob));
   }
   // 用預設雷虎時，沒自己放圖的狀態用預設表情；自己放過圖就照「沒放的狀態沿用待機」
   if (!activeSkinId()) {
@@ -343,7 +356,68 @@ async function loadImages() {
     for (const st of STATES) if (!imageURLs[st.key] && (!anyUser || (st.key === "idle" && !imageURLs.idle))) imageURLs[st.key] = DEFAULT_IMG[st.key];
   }
   if (!imageURLs.idle) imageURLs.idle = DEFAULT_IMG.idle;
+  // 先解好圖，換表情的那一下才不會卡
+  for (const k of Object.keys(imageURLs)) { const im = ready[k] = new Image(); im.src = imageURLs[k]; if (im.decode) im.decode().catch(() => {}); }
   pet.applyLook(true);
+}
+// 我的造型組合：store "combos" = [{id, name, skin, st:[狀態]}]，圖存在 IndexedDB "combo_<id>_<狀態>"
+const COMBO_MAX = 10;
+const combos = {
+  get list() { return store.get("combos", []); },
+  set list(v) { store.set("combos", v); },
+  get cur() { const id = store.get("comboCur", ""); return this.list.find(k => k.id === id) || null; },
+  get saved() { return !!this.cur && store.get("comboSaved", false); },      // 現在的樣子跟存的一樣
+  mark(id, saved) { store.set("comboCur", id); store.set("comboSaved", saved); },
+  changed() { store.set("comboSaved", false); },
+  async anyUser() { for (const st of STATES) if (await db.get("user_" + st.key).catch(() => null)) return true; return false; },
+  async write(id) {        // 把現在的樣子存進這一組，回傳有放圖的狀態
+    const have = [];
+    for (const st of STATES) {
+      const b = await db.get("user_" + st.key);
+      if (b) { await db.put(`combo_${id}_${st.key}`, b); have.push(st.key); } else await db.del(`combo_${id}_${st.key}`);
+    }
+    return have;
+  },
+  async add(name) {
+    if (this.list.length >= COMBO_MAX) throw new Error("full");
+    const id = newUid(), st = await this.write(id);
+    this.list = [...this.list, { id, name, skin: activeSkinId() || "builtin", st }]; this.mark(id, true);
+  },
+  async update(id) { const st = await this.write(id), skin = activeSkinId() || "builtin"; this.list = this.list.map(k => k.id === id ? { ...k, st, skin } : k); this.mark(id, true); },
+  async use(id) {
+    const k = this.list.find(x => x.id === id); if (!k) return;
+    for (const st of STATES) { const b = k.st.includes(st.key) ? await db.get(`combo_${id}_${st.key}`) : null; if (b) await db.put("user_" + st.key, b); else await db.del("user_" + st.key); }
+    store.set("skinSel", k.skin); this.mark(id, true);
+  },
+  rename(id, name) { this.list = this.list.map(k => k.id === id ? { ...k, name } : k); },
+  async del(id) {
+    if (store.get("comboCur", "") === id) this.mark("", false);
+    this.list = this.list.filter(k => k.id !== id);
+    for (const st of STATES) await db.del(`combo_${id}_${st.key}`);
+  },
+  async thumb(k) {         // 用待機的樣子當縮圖
+    const own = k.st.includes("idle") && await db.get(`combo_${k.id}_idle`).catch(() => null);
+    const skin = skinList().some(x => x.id === k.skin) ? k.skin : null;
+    const b = own || (skin && await db.get(`skin_${skin}_idle`).catch(() => null));
+    return b ? URL.createObjectURL(b) : DEFAULT_IMG.idle;
+  },
+  freeName() { const used = this.list.map(k => k.name); for (let i = 1; ; i++) if (!used.includes("我的造型 " + i)) return "我的造型 " + i; }
+};
+/** 問一個名字；取消回 null */
+function askName(title, value) {
+  return new Promise(res => {
+    const wrap = el("div", { class: "modalwrap", style: "z-index:44" });
+    const input = el("input", { type: "text", value, maxlength: "12", "aria-label": "名稱" });
+    const end = v => { wrap.remove(); res(v); }, ok = () => { const v = input.value.trim(); if (!v) { toast("取個名字吧"); return; } end(v); };
+    input.addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) ok(); });
+    wrap.append(el("div", { class: "modal", style: "text-align:left;max-width:340px", role: "dialog", "aria-label": title },
+      el("div", { style: "color:var(--y);font-size:17px;margin-bottom:8px", text: title }), input,
+      el("div", { style: "display:flex;gap:8px;margin-top:12px" },
+        el("button", { class: "btn", style: "flex:1", text: "取消", onclick: () => end(null) }),
+        el("button", { class: "btn primary", style: "flex:1", text: "儲存", onclick: ok }))));
+    wrap.addEventListener("click", e => { if (e.target === wrap) end(null); });
+    document.body.append(wrap); input.focus(); input.select();
+  });
 }
 const DEFAULT_IMG = Object.fromEntries(["idle", "talk", "sleep", "dormant", "drag"].map(k => [k, "icons/default/" + k + ".png"]));
 
@@ -360,7 +434,7 @@ const pet = {
     const top = $("topbar").getBoundingClientRect().bottom + 4;
     return { minX: 0, maxX: stage.clientWidth - this.size, minY: top, maxY: stage.clientHeight - this.size - 30 };
   },
-  place() { petEl.style.transform = `translate(${this.x}px, ${this.y}px)`; bubble.follow(); todoBubble.follow(); },
+  place() { petEl.style.transform = `translate3d(${this.x}px, ${this.y}px, 0)`; bubble.follow(); todoBubble.follow(); },
   resize() {
     this.size = S.size;
     petEl.style.width = petEl.style.height = this.size + "px";
@@ -421,14 +495,13 @@ const pet = {
   startPhysics(vx, vy) {
     const bouncy = S.dragMode === 0;
     if (!bouncy) { vx *= 0.25; vy *= 0.25; }
-    const startE = vx * vx + vy * vy;
+    const startE = vx * vx + vy * vy, b = this.bounds();
     let last = now();
     this.physics = () => {
       const t = now(); const dt = Math.min(32, t - last) / 1000; last = t;
       const decay = Math.exp(-1.4 * dt);
       vx *= decay; vy *= decay;
       this.x += vx * dt; this.y += vy * dt;
-      const b = this.bounds();
       if (bouncy) {
         if (this.x < b.minX) { this.x = b.minX; if (vx < 0) { vx = -vx * 0.72; this.squash(true); } }
         if (this.x > b.maxX) { this.x = b.maxX; if (vx > 0) { vx = -vx * 0.72; this.squash(true); } }
@@ -526,6 +599,7 @@ function drawZz(c, t, dim) {
 function frame() {
   const t = now();
   // 物理／貼牆動畫
+  if (pet.held) pet.follow();
   if (pet.physics) pet.physics();
   else if (pet.snap) pet.snap();
 
@@ -540,7 +614,7 @@ function frame() {
   if (t >= pet.nextBlink) {
     if (t > pet.nextBlink + 130) pet.nextBlink = t + 2500 + Math.random() * 3000; else blinking = true;
   }
-  pet.tilt += (pet.tiltTarget - pet.tilt) * 0.22;
+  pet.tilt += (pet.tiltTarget - pet.tilt) * (1 - Math.pow(0.78, clamp(t - (frame.last || t), 1, 50) * 0.06)); frame.last = t;
   if (Math.abs(pet.tilt) < 0.05 && pet.tiltTarget === 0) pet.tilt = 0;
 
   let sx = 1, sy = 1;
@@ -730,6 +804,16 @@ function onDoubleTap() {
     down = { x: e.clientX, y: e.clientY, px: pet.x, py: pet.y };
     moved = false; samples = [{ x: e.clientX, y: e.clientY, t: now() }];
   });
+  // 手指移動可能一幀來好幾次：只記最後的位置，跟著畫面更新一次移動一次
+  let want = null, area = null;
+  pet.follow = () => {
+    if (!want) return;
+    const b = area; let nx = clamp(want.x, b.minX - pet.size / 3, b.maxX + pet.size / 3);
+    if (nx < b.minX + 18) nx = b.minX;          // 靠近牆會被吸過去
+    if (nx > b.maxX - 18) nx = b.maxX;
+    pet.x = nx; pet.y = clamp(want.y, b.minY, Math.max(b.minY, b.maxY)); want = null;
+    pet.place();
+  };
   petEl.addEventListener("pointermove", e => {
     if (!down) return;
     const dx = e.clientX - down.x, dy = e.clientY - down.y;
@@ -739,23 +823,20 @@ function onDoubleTap() {
       moved = true; clearTimeout(pendingTap); pendingTap = null;
       bubble.hide(); closePanel();
       pet.held = true; pet.dragging = true; pet.updateState();
+      area = pet.bounds();
       petEl.style.cursor = "grabbing";
     }
     if (moved) {
-      const b = pet.bounds();
-      let nx = clamp(down.px + dx, b.minX - pet.size / 3, b.maxX + pet.size / 3);
-      if (nx < b.minX + 18) nx = b.minX;          // 靠近牆會被吸過去
-      if (nx > b.maxX - 18) nx = b.maxX;
-      pet.x = nx; pet.y = clamp(down.py + dy, b.minY, Math.max(b.minY, b.maxY));
+      want = { x: down.px + dx, y: down.py + dy };
       const s0 = samples[0], s1 = samples[samples.length - 1];
       const vx = s1.t > s0.t ? (s1.x - s0.x) / (s1.t - s0.t) * 1000 : 0;
       pet.tiltTarget = clamp(-vx / 110, -22, 22);
-      pet.place();
     }
   });
   const up = e => {
     if (!down) return;
     down = null;
+    pet.follow();
     if (moved) {
       pet.held = false; petEl.style.cursor = "";
       const s0 = samples[0], s1 = samples[samples.length - 1];
@@ -1116,6 +1197,10 @@ function pickDue(initial) {
 // ================= 待辦清單泡泡（點上方「待辦」叫出來） =================
 // 版本更新記錄（新的放最上面）
 const CHANGELOG = [
+  ["1.5.1", [
+    "造型組合：把換好的圖存成一組，之後點一下就能整套換上，最多十組（設定的「小夥伴外觀」）",
+    "開了通知後，待辦都由小夥伴提醒，不會再跳到 iPhone 捷徑",
+    "拖曳、甩出去更順"]],
   ["1.5.0", [
     "網頁版：關掉小夥伴也能收到通知！待辦時間到、雷虎開台都會提醒（到設定裡按「開啟通知」）",
     "可以送一則測試通知，確認有沒有開好"]],
@@ -1233,7 +1318,7 @@ async function editTodo(id, after) {
     el("div", { style: "display:flex;gap:8px;align-items:center;margin-top:8px" }, dueT,
       el("button", { class: "btn small", text: "⏰ 改時間", onclick: async () => { const v = await pickDue(due); if (v !== undefined) { due = v; show(); } } })),
     strip,
-    IS_IOS ? el("button", { class: "btn full", text: "📲 交給 iPhone 提醒事項", onclick: () => {
+    IS_IOS && !push.cfg.want ? el("button", { class: "btn full", text: "📲 交給 iPhone 提醒事項", onclick: () => {
       if (!due || due <= now()) { toast("先設一個還沒到的提醒時間"); return; }
       sendToIOS(input.value.trim() || t.text, due);
     } }) : "",
@@ -1413,7 +1498,7 @@ async function addNote(text, due, list) {
   const t = { id: now(), text: text || "圖片 " + fmtTime(now()), done: false, due: due || null };
   if (keys.length) t.pics = keys;
   S.todos = [...S.todos, t];
-  if (due && S.iosAuto) sendToIOS(t.text, due);
+  if (due && S.iosAuto && !push.cfg.want) sendToIOS(t.text, due);   // 開了通知就由小夥伴提醒，不跳捷徑
   return true;
 }
 
@@ -1616,7 +1701,7 @@ function pushRows() {
       catch (x) { toast(x && x.message === "denied" ? "沒有拿到通知權限" : "開啟失敗，請確認網路後再試一次"); }
       renderSettings();
     } }),
-    el("p", { class: "note", text: "開啟後，就算關掉小夥伴，待辦時間到和雷虎開台也會通知你。" })];
+    el("p", { class: "note", text: "開啟後，就算關掉小夥伴，待辦時間到和雷虎開台也會通知你。" + (S.iosAuto ? "待辦會改由小夥伴提醒，不再跳到捷徑。" : "") })];
   return [
     el("p", { class: "note", text: push.on() ? "✅ 已開啟通知，關掉小夥伴也會提醒" : "⚠️ 通知暫時連不上，連上網路後會自動恢復。這段期間只有開著小夥伴才會提醒。" }),
     el("button", { class: "btn full", text: "測試通知（10 秒後送出）", onclick: async e => {
@@ -1730,8 +1815,8 @@ function renderSettings() {
   const iosSw = el("input", { type: "checkbox", checked: S.iosAuto });
   iosSw.addEventListener("change", () => store.set("iosAuto", iosSw.checked));
   const step = t => el("li", { text: t });
-  body.append(card("交給 iPhone 提醒事項",
-    el("p", { class: "note", text: (push.can() ? "想把待辦也放進 iPhone 內建的「提醒事項」，可以用這個。" : "網頁版要開著才會響。交給 iPhone 內建的「提醒事項」，關掉網頁也會準時通知。") + "需要先在 iPhone 裝一個捷徑（只要做一次）。" }),
+  if (!push.cfg.want) body.append(card("交給 iPhone 提醒事項",
+    el("p", { class: "note", text: (push.can() ? "建議直接按最上面的「🔔 開啟通知」，由小夥伴提醒就好，不用裝捷徑。不想開通知的話，才需要用這個方法：把待辦交給 iPhone 內建的「提醒事項」。" : "網頁版要開著才會響。交給 iPhone 內建的「提醒事項」，關掉網頁也會準時通知。") + "需要先在 iPhone 裝一個捷徑（只要做一次）。" }),
     el("a", { class: "btn primary full", href: IOS_SHORTCUT_INSTALL, target: "_blank", rel: "noopener", style: "text-decoration:none;display:flex;align-items:center;justify-content:center", text: "📲 安裝「小夥伴提醒」捷徑" }),
     el("p", { class: "note", text: "打開後按「加入捷徑」就裝好了，捷徑名稱不要改。裝完回來按下面的「試跑一次」確認。" }),
     el("label", { class: "opt" }, el("span", { class: "grow", text: "有提醒時間的待辦，新增後自動交給 iPhone" }), el("span", { class: "switch" }, iosSw, el("span"))),
@@ -1829,28 +1914,52 @@ function renderSettings() {
   const range = el("input", { type: "range", min: "64", max: "200", step: "1", value: String(S.size), "aria-label": "小夥伴大小" });
   range.addEventListener("input", () => { sizeLabel.textContent = "大小：" + range.value; store.set("size", +range.value); pet.resize(); });
   range.addEventListener("change", () => pet.snapToEdge());
-  const stList = el("div"), skinBox = el("div");
+  const stList = el("div"), skinBox = el("div"), comboBox = el("div");
+  const lookTile = (sel, src, name, onclick) => el("button", { onclick, style: `flex:none;width:92px;padding:8px;border-radius:12px;background:${sel ? "rgba(255,210,63,.15)" : "var(--field)"};border:${sel ? "2px solid var(--y)" : "1px solid var(--border)"};color:${sel ? "var(--y)" : "var(--text)"};cursor:pointer` },
+    el("div", { style: "width:64px;height:64px;margin:0 auto 4px;display:flex;align-items:center;justify-content:center;font-size:30px" }, src ? el("img", { src, alt: "", style: "max-width:64px;max-height:64px" }) : "＋"),
+    el("div", { style: "font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis", text: (sel ? "✓ " : "") + name }));
+  const relook = async () => { await loadImages(); await Promise.all([renderSkins(), renderCombos(), renderStates()]); };
   const renderSkins = async () => {
-    skinBox.textContent = "";
     const list = skinList(); if (!list.length) return;
-    skinBox.append(el("h4", { text: "官方造型" }));
     const active = activeSkinId();
     const row = el("div", { style: "display:flex;gap:8px;overflow-x:auto;padding-bottom:4px" });
     for (const [id, name] of [["builtin", "預設雷虎"], ...list.map(k => [k.id, k.name])]) {
-      const sel = id === "builtin" ? active === null : id === active;
-      const tile = el("button", { style: `flex:none;width:92px;padding:8px;border-radius:12px;background:${sel ? "rgba(255,210,63,.15)" : "var(--field)"};border:${sel ? "2px solid var(--y)" : "1px solid var(--border)"};color:${sel ? "var(--y)" : "var(--text)"};cursor:pointer`,
-        onclick: async () => { store.set("skinSel", id); await loadImages(); renderSkins(); renderStates(); toast("換上「" + name + "」"); } });
-      const th = el("div", { style: "width:64px;height:64px;margin:0 auto 4px;display:flex;align-items:center;justify-content:center" });
-      if (id === "builtin") th.append(el("img", { src: DEFAULT_IMG.idle, alt: "", style: "max-width:64px;max-height:64px" }));
-      else { const b2 = await db.get("skin_" + id + "_idle").catch(() => null); if (b2) th.append(el("img", { src: URL.createObjectURL(b2), alt: "", style: "max-width:64px;max-height:64px" })); }
-      tile.append(th, el("div", { style: "font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis", text: (sel ? "✓ " : "") + name }));
-      row.append(tile);
+      const b2 = id === "builtin" ? null : await db.get("skin_" + id + "_idle").catch(() => null);
+      row.append(lookTile(id === "builtin" ? active === null : id === active, id === "builtin" ? DEFAULT_IMG.idle : b2 ? URL.createObjectURL(b2) : DEFAULT_IMG.idle, name, async () => {
+        // 現在用的組合已經存好了，就整套換成官方造型；還沒存的自選圖留著
+        if (combos.saved) { for (const st of STATES) await db.del("user_" + st.key); combos.mark("", false); } else combos.changed();
+        store.set("skinSel", id); await relook(); toast("換上「" + name + "」");
+      }));
     }
-    skinBox.append(row, el("p", { class: "note", text: "下面各狀態自己放的圖會優先顯示；清除後就會用這裡選的造型。" }));
+    skinBox.replaceChildren(el("h4", { text: "官方造型" }), row);
   };
+  const renderCombos = async () => {
+    const list = combos.list, cur = combos.cur, saved = combos.saved;
+    const row = el("div", { style: "display:flex;gap:8px;overflow-x:auto;padding-bottom:4px" });
+    for (const k of list) row.append(lookTile(!!cur && k.id === cur.id, await combos.thumb(k), k.name, async () => {
+      if (cur && k.id === cur.id && saved) return;
+      if (!saved && await combos.anyUser() && !confirm(cur ? `「${cur.name}」改過還沒更新，換掉後改的部分會不見。要換嗎？` : "現在放的圖還沒存成組合，換掉後會不見。要換嗎？")) return;
+      await combos.use(k.id); await relook(); toast("換上「" + k.name + "」");
+    }));
+    if (list.length < COMBO_MAX) row.append(lookTile(false, null, "存成新組合", async () => {
+      const name = await askName("存成新組合", combos.freeName()); if (!name) return;
+      try { await combos.add(name); toast("「" + name + "」存好了"); } catch { toast("存不進去，手機空間可能不夠", 3000); }
+      renderCombos();
+    }));
+    const kids = [el("h4", { text: `我的造型組合（${list.length}／${COMBO_MAX}）` }), row];
+    if (cur) kids.push(el("div", { style: "display:flex;gap:8px;align-items:center;margin-top:8px" },
+      el("span", { style: "flex:1;font-size:14px;color:var(--sub);overflow:hidden;text-overflow:ellipsis", text: saved ? "" : "✏️ 改過了，還沒更新" }),
+      saved ? null : el("button", { class: "btn small primary", text: "更新這組", onclick: async () => { try { await combos.update(cur.id); toast("「" + cur.name + "」更新好了"); } catch { toast("存不進去，手機空間可能不夠", 3000); } renderCombos(); } }),
+      el("button", { class: "btn small", text: "改名", onclick: async () => { const n = await askName("改名字", cur.name); if (n) { combos.rename(cur.id, n); renderCombos(); } } }),
+      el("button", { class: "linkbtn", text: "刪除", onclick: async () => { if (!confirm(`刪除「${cur.name}」這組？\n現在的樣子不會變。`)) return; await combos.del(cur.id); renderCombos(); toast("刪掉了"); } })));
+    kids.push(el("p", { class: "note", text: list.length ? "點一下就能整套換上。" : "在下面換好圖後存成一組，之後點一下就能整套換上，最多十組。" }));
+    const left = (comboBox.querySelector(".looks") || {}).scrollLeft || 0; row.classList.add("looks");
+    comboBox.replaceChildren(...kids); row.scrollLeft = left;
+  };
+  renderCombos();
   renderSkins();
   const renderStates = async () => {
-    stList.textContent = "";
+    const rows = [];
     for (const st of STATES) {
       const user = await db.get("user_" + st.key).catch(() => null);
       const ok2 = officialKey(st.key);
@@ -1864,22 +1973,23 @@ function renderSettings() {
       file.addEventListener("change", async () => {
         const f = file.files[0]; file.value = ""; if (!f) return;
         const ok = await acceptImage(f, st);
-        if (ok) { await loadImages(); renderStates(); }
+        if (ok) { combos.changed(); relook(); }
       });
-      stList.append(el("div", { class: "row" }, th,
+      rows.push(el("div", { class: "row" }, th,
         el("div", { class: "grow" }, el("div", { text: st.label }), el("div", { class: "sub", text: prefix + st.hint })),
-        user ? el("button", { class: "linkbtn", text: "清除", onclick: async () => { await db.del("user_" + st.key); await loadImages(); renderStates(); } }) : null,
+        user ? el("button", { class: "linkbtn", text: "清除", onclick: async () => { await db.del("user_" + st.key); combos.changed(); relook(); } }) : null,
         el("button", { class: "btn small" + (user ? "" : " primary"), text: "選擇圖片", onclick: () => file.click() }), file));
     }
+    stList.replaceChildren(...rows);
   };
   renderStates();
-  body.append(card("小夥伴外觀", sizeLabel, range, skinBox,
-    el("p", { class: "note", style: "margin-top:10px", text: (activeSkinId() ? "目前用的是「" + ((skinList().find(k => k.id === activeSkinId()) || {}).name || "官方造型") + "」" : "目前用的是預設的雷虎") + "，也能自行改成去背PNG、GIF，格式須為正方形" }),
-    el("p", { class: "note", text: "每種狀態都能放一張圖；沒放的狀態會沿用「待機」那張。" }),
+  body.append(card("小夥伴外觀", sizeLabel, range, skinBox, comboBox, el("h4", { text: "各狀態的圖" }),
+    el("p", { class: "note", text: "也能自行改成去背PNG、GIF，格式須為正方形。每種狀態都能放一張圖，沒放的會用上面選的官方造型，或沿用「待機」那張。" }),
     stList,
     el("button", { class: "btn full", text: "還原預設雷虎圖樣", onclick: async () => {
+      if (!combos.saved && await combos.anyUser() && !confirm("現在放的圖還沒存起來，還原後會不見。要還原嗎？")) return;
       for (const st of STATES) await db.del("user_" + st.key);
-      await loadImages(); renderStates(); toast("已還原預設雷虎圖樣");
+      combos.mark("", false); await relook(); toast("已還原預設雷虎圖樣");
     } })));
 
   // 備份與還原
@@ -1891,7 +2001,7 @@ function renderSettings() {
     catch (e) { toast("匯入失敗：" + (e.message || e), 3000); }
   });
   body.append(card("備份與還原",
-    el("p", { class: "note", text: "換手機或換瀏覽器前先匯出備份檔（含待辦和附的圖片、捷徑、設定、生日、陪伴紀錄、自選圖樣），再到新的地方匯入。" }),
+    el("p", { class: "note", text: "換手機或換瀏覽器前先匯出備份檔（含待辦和附的圖片、捷徑、設定、生日、陪伴紀錄、自選圖樣、造型組合），再到新的地方匯入。" }),
     el("div", { class: "btnrow" },
       el("button", { class: "btn", text: "匯出備份", onclick: exportBackup }),
       el("button", { class: "btn", text: "匯入備份", onclick: () => imp.click() }), imp),
@@ -1961,6 +2071,7 @@ const push = {
     const id = this.cfg.id || [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
     this.cfg = { ...this.cfg, id };
     await this.sub(); await this.send(true);
+    store.set("iosAuto", false);        // 改由小夥伴提醒
   },
   async disable() {
     const c = this.cfg; this.cfg = {}; clearTimeout(this.timer);
@@ -1989,6 +2100,7 @@ const push = {
   async resume() {   // 每次打開：確認登記還有效，並補上開台狀態
     if (!this.can() || !this.cfg.want || this.busy) return;
     this.busy = true;
+    if (S.iosAuto) store.set("iosAuto", false);
     try {
       if (Notification.permission !== "granted") { this.cfg = { ...this.cfg, ok: false }; return; }
       const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
@@ -2162,6 +2274,8 @@ async function exportBackup() {
   const cats = {}; for (const c of CATS) cats[c.key] = S.catOn(c.key);
   const images = {};
   for (const st of STATES) { const blob = await db.get("user_" + st.key).catch(() => null); if (blob) images[st.key] = bytesToB64(new Uint8Array(await blob.arrayBuffer())); }
+  const looks = [];           // 造型組合
+  for (const k of combos.list) { const im = {}; for (const st of k.st) { const b = await db.get(`combo_${k.id}_${st}`).catch(() => null); if (b) im[st] = bytesToB64(new Uint8Array(await b.arrayBuffer())); } looks.push({ name: k.name, skin: k.skin, images: im }); }
   const notePics = {};        // 記事附的圖：編號 → 圖檔
   if (S.todos.some(t => !t.uid)) S.todos = S.todos;      // 舊資料補編號
   for (const t of S.todos) for (const k of t.pics || []) { const b = await pics.full(k); if (b) (notePics[t.uid] = notePics[t.uid] || []).push(bytesToB64(new Uint8Array(await b.arrayBuffer()))); }
@@ -2169,7 +2283,7 @@ async function exportBackup() {
     app: "LeihuPet", format: 1, from: "web", exportedAt: now(),
     todos: S.todos.map(({ pics: _p, far: _f, ...t }) => t), notePics, links: S.links,
     settings: { todoRange: S.todoRange, remindStyle: S.remindStyle, dragMode: S.dragMode, voiceOn: S.voiceOn, size: S.size, twitchOn: S.twitchOn, cats, birthday: S.birthday || undefined },
-    stats: S.stats, unlocked: store.get("unlockedSeen", []), images
+    stats: S.stats, unlocked: store.get("unlockedSeen", []), images, combos: looks
   };
   const a = el("a", { href: URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" })), download: `小夥伴備份-${dayKey().replace(/-/g, "")}.json` });
   document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
@@ -2213,7 +2327,18 @@ async function importBackup(text) {
       const bytes = b64ToBytes(b64);
       await db.put("user_" + s2.key, new Blob([bytes], { type: bytes[0] === 0x47 ? "image/gif" : "image/png" })); n++;
     }
+    combos.mark("", false);
     if (n) done.push("自選圖樣");
+  }
+  if (Array.isArray(o.combos)) {
+    for (const k of combos.list) await combos.del(k.id);
+    const list = [];
+    for (const k of o.combos.slice(0, COMBO_MAX)) {
+      const id = newUid(), st = [];
+      for (const s2 of STATES) { const b64 = (k.images || {})[s2.key]; if (!b64) continue; const by = b64ToBytes(b64); await db.put(`combo_${id}_${s2.key}`, new Blob([by], { type: by[0] === 0x47 ? "image/gif" : "image/png" })); st.push(s2.key); }
+      list.push({ id, name: String(k.name || "我的造型").slice(0, 12), skin: String(k.skin || "builtin"), st });
+    }
+    combos.list = list; if (list.length) done.push(`造型組合 ${list.length} 組`);
   }
   return done.join("、");
 }
