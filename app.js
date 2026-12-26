@@ -116,7 +116,7 @@ const S = {
   catOn(c) { return store.get("cat_" + c, true); },
   get size() { return store.get("size", 110); },
   get todos() { return store.get("todos", []); },
-  set todos(v) { store.set("todos", stampTodos(v)); refreshIndicators(); },
+  set todos(v) { store.set("todos", stampTodos(v)); refreshIndicators(); push.touch(); },
   get links() { return store.get("links", []); },
   get iosShortcut() { return store.get("iosShortcut", "小夥伴提醒"); },   // 交給 iPhone 提醒事項用的捷徑名稱
   get iosAuto() { return store.get("iosAuto", false); },               // 有時間的待辦新增後自動交給 iPhone
@@ -710,7 +710,7 @@ function onLive() {
   store.set("liveSince", now());
   pet.touched(); pet.bounce(); setTimeout(() => pet.bounce(), 450); setTimeout(() => pet.bounce(), 900);
   bubble.show("🔴 雷虎開台了！\n點兩下打開直播", 9000);
-  if ("Notification" in window && Notification.permission === "granted" && navigator.serviceWorker) {
+  if (!push.on() && "Notification" in window && Notification.permission === "granted" && navigator.serviceWorker) {
     navigator.serviceWorker.ready.then(r => r.showNotification("🔴 雷虎開台了！", { body: "點這裡去 Twitch 看直播", icon: "icons/icon-192.png", tag: "live", data: { url: TWITCH_URL } })).catch(() => {});
   }
 }
@@ -801,7 +801,7 @@ function checkReminders() {
 function remind(text) {
   pet.touched(); pet.bounce(); setTimeout(() => pet.bounce(), 500);
   bubble.show(S.remindStyle === 1 ? "❗" : "⏰ 時間到！\n" + text, 8000);
-  if ("Notification" in window && Notification.permission === "granted" && navigator.serviceWorker) {
+  if (!push.on() && "Notification" in window && Notification.permission === "granted" && navigator.serviceWorker) {
     navigator.serviceWorker.ready.then(r => r.showNotification("⏰ 小夥伴提醒你", { body: text, icon: "icons/icon-192.png", tag: "todo" })).catch(() => {});
   }
 }
@@ -1116,6 +1116,9 @@ function pickDue(initial) {
 // ================= 待辦清單泡泡（點上方「待辦」叫出來） =================
 // 版本更新記錄（新的放最上面）
 const CHANGELOG = [
+  ["1.5.0", [
+    "網頁版：關掉小夥伴也能收到通知！待辦時間到、雷虎開台都會提醒（到設定裡按「開啟通知」）",
+    "可以送一則測試通知，確認有沒有開好"]],
   ["1.4.0", ["記事可以附圖片：按輸入框裡的 🖼 拍照或選照片，點縮圖看大圖（圖片只存在這支手機）",
     "記事可以搜尋，並自動分成圖片、網址、文字", "內容有網址的記事，點一下就能打開網站", "小抄裡按 ✏️ 就能改待辦",
     "待辦同步：每台裝置輸入同一組同步碼，待辦就會一樣（每天自動一次，也能手動）"]],
@@ -1604,6 +1607,26 @@ function radios(name, options, value, onPick) {
 let settingsFilter = newFilter();
 const isStandalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 
+function pushRows() {
+  if (Notification.permission === "denied") return [el("p", { class: "note", text: "通知被關掉了。請到手機的「設定」→「通知」找到小夥伴，把通知打開，再回來這裡。" })];
+  if (!push.cfg.want) return [
+    el("button", { class: "btn full primary", text: "🔔 開啟通知", onclick: async e => {
+      const b = e.currentTarget; b.disabled = true; b.textContent = "開啟中…";
+      try { await push.enable(); toast("通知開好了 ⚡"); }
+      catch (x) { toast(x && x.message === "denied" ? "沒有拿到通知權限" : "開啟失敗，請確認網路後再試一次"); }
+      renderSettings();
+    } }),
+    el("p", { class: "note", text: "開啟後，就算關掉小夥伴，待辦時間到和雷虎開台也會通知你。" })];
+  return [
+    el("p", { class: "note", text: push.on() ? "✅ 已開啟通知，關掉小夥伴也會提醒" : "⚠️ 通知暫時連不上，連上網路後會自動恢復。這段期間只有開著小夥伴才會提醒。" }),
+    el("button", { class: "btn full", text: "測試通知（10 秒後送出）", onclick: async e => {
+      const b = e.currentTarget; b.disabled = true;
+      try { await push.call("/test", { id: push.cfg.id }); toast("現在可以先關掉小夥伴等通知"); } catch { toast("送出失敗，請確認網路後再試一次"); }
+      setTimeout(() => { b.disabled = false; }, 10000);
+    } }),
+    el("button", { class: "linkbtn", text: "關閉通知", onclick: async () => { await push.disable(); toast("通知關掉了"); renderSettings(); } })];
+}
+
 function renderSettings() {
   $("appVer").textContent = "v" + CHANGELOG[0][0];
   const body = $("settingsBody"); body.textContent = "";
@@ -1612,14 +1635,16 @@ function renderSettings() {
   // 安裝與通知
   const inst = card("小夥伴狀態");
   if (!isStandalone()) inst.append(el("p", { class: "note", text: "iPhone：用 Safari 打開這個網址，按下方「分享」→「加入主畫面」，就能像 App 一樣使用。\nAndroid：Chrome 選單 →「安裝應用程式」或「加到主畫面」。" }));
-  if ("Notification" in window) {
+  if (push.can()) inst.append(...pushRows());
+  else if (!("Notification" in window)) inst.append(el("p", { class: "note", text: "這台手機的瀏覽器不支援通知。iPhone 需要 iOS 16.4 以上，並先「加入主畫面」再打開。" }));
+  else {
     if (Notification.permission === "granted") inst.append(el("p", { class: "note", text: "✅ 已開啟通知" }));
     else inst.append(el("button", { class: "btn full", text: "開啟通知（待辦時間到時提醒）", onclick: async () => {
       try { await Notification.requestPermission(); } catch {}
       renderSettings();
     } }));
-  } else inst.append(el("p", { class: "note", text: "這台手機的瀏覽器不支援通知。iPhone 需要 iOS 16.4 以上，並先「加入主畫面」再打開。" }));
-  inst.append(el("p", { class: "note", text: "網頁版的提醒只在小夥伴開著時準時；關掉後，下次打開會補提醒。" }));
+    inst.append(el("p", { class: "note", text: "網頁版的提醒只在小夥伴開著時準時；關掉後，下次打開會補提醒。" }));
+  }
   body.append(inst);
 
   // 內容更新
@@ -1706,7 +1731,7 @@ function renderSettings() {
   iosSw.addEventListener("change", () => store.set("iosAuto", iosSw.checked));
   const step = t => el("li", { text: t });
   body.append(card("交給 iPhone 提醒事項",
-    el("p", { class: "note", text: "網頁版要開著才會響。交給 iPhone 內建的「提醒事項」，關掉網頁也會準時通知。需要先在 iPhone 裝一個捷徑（只要做一次）。" }),
+    el("p", { class: "note", text: (push.can() ? "想把待辦也放進 iPhone 內建的「提醒事項」，可以用這個。" : "網頁版要開著才會響。交給 iPhone 內建的「提醒事項」，關掉網頁也會準時通知。") + "需要先在 iPhone 裝一個捷徑（只要做一次）。" }),
     el("a", { class: "btn primary full", href: IOS_SHORTCUT_INSTALL, target: "_blank", rel: "noopener", style: "text-decoration:none;display:flex;align-items:center;justify-content:center", text: "📲 安裝「小夥伴提醒」捷徑" }),
     el("p", { class: "note", text: "打開後按「加入捷徑」就裝好了，捷徑名稱不要改。裝完回來按下面的「試跑一次」確認。" }),
     el("label", { class: "opt" }, el("span", { class: "grow", text: "有提醒時間的待辦，新增後自動交給 iPhone" }), el("span", { class: "switch" }, iosSw, el("span"))),
@@ -1754,7 +1779,7 @@ function renderSettings() {
 
   // 開台通知
   const tw = el("input", { type: "checkbox", checked: S.twitchOn });
-  tw.addEventListener("change", () => store.set("twitchOn", tw.checked));
+  tw.addEventListener("change", () => { store.set("twitchOn", tw.checked); push.touch(); });
   body.append(card("開台通知",
     el("label", { class: "opt" }, el("span", { class: "grow", text: "雷虎開台時通知我" }), el("span", { class: "switch" }, tw, el("span"))),
     el("p", { class: "note", text: "每天晚上 7:00～7:20 每 5 分鐘確認一次有沒有開台。網頁版要開著小夥伴才收得到。開台期間小夥伴會多講直播相關台詞。" }),
@@ -1880,6 +1905,7 @@ function renderSettings() {
   body.append(card("隱私說明", el("p", { class: "note", style: "white-space:pre-line", text:
     "・你的待辦、記事附的圖片、捷徑、設定、生日都只存在這支手機的瀏覽器裡，不會上傳。\n" +
     (sync.ready() ? "・有打開「待辦同步」時，待辦會先在這裡加密才上傳，只有輸入同一組同步碼的裝置解得開；隨時可以停止並刪掉雲端那份。\n" : "") +
+    (push.can() ? "・有開啟通知時，雲端只會存「通知要送到哪台裝置」和「幾點要通知」，不會有待辦的內容；關閉通知就會一起刪掉。\n" : "") +
     "・「開台通知」只會查雷虎的頻道是否開台，「更新」只會下載新台詞與造型，都不會送出你的資料。\n" +
     "・交給 iPhone 提醒事項時，只會把那件待辦的內容和時間交給你手機裡的捷徑。\n" +
     "・匿名統計：每次打開會用 GoatCounter 記一次「有人在用」，不用 cookie、不含任何個人資料，只用來知道大約有多少人在用。\n" +
@@ -1899,6 +1925,81 @@ function renderSettings() {
 // ================= 待辦同步 =================
 // 電腦版、Android 版、網頁版用同一組同步碼。內容先在這裡加密才上傳，雲端只看得到亂碼。
 const SYNC_ALPHA = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";   // 沒有 0 O 1 I L，才不會看錯
+// ================= 雲端通知：關掉小夥伴也能提醒 =================
+// 雲端只收「通知哪台裝置」和「幾點通知」，待辦內容放在手機裡給 sw.js 讀
+const push = {
+  url: null, timer: 0, busy: false,
+  get cfg() { return store.get("push", {}); },
+  set cfg(v) { store.set("push", v); },
+  can() { return !!this.url && "PushManager" in window && "Notification" in window && !!navigator.serviceWorker; },
+  on() { return !!(this.url && this.cfg.ok && Notification.permission === "granted"); },
+  async load() {
+    try {
+      const r = await fetch("push.json?t=" + now(), { cache: "no-store" });
+      const u = r.ok ? String((await r.json()).url || "") : "";
+      if (/^https:\/\//.test(u) || (location.hostname === "localhost" && /^http:\/\//.test(u))) this.url = u.replace(/\/$/, "");
+    } catch {}
+  },
+  async call(path, o, keepalive) {
+    const r = await fetch(this.url + path, o ? { method: "POST", body: JSON.stringify(o), keepalive: !!keepalive } : { cache: "no-store" });
+    if (!r.ok) { const e = new Error("HTTP " + r.status); e.status = r.status; throw e; }
+    return r.json();
+  },
+  list() { return S.todos.filter(t => !t.done && t.due && !t.notified).sort((a, b) => a.due - b.due); },
+  // 給 sw.js 看的待辦：只放還沒完成、有設時間的
+  mirror() { return db.put("push_todos", S.todos.filter(t => !t.done && t.due && t.due > now() - 864e5).map(t => ({ u: t.uid || t.id, t: noteShow(t.text), d: t.due }))).catch(() => {}); },
+  async sub() {
+    const reg = await navigator.serviceWorker.ready, { key } = await this.call("/key");
+    let s = await reg.pushManager.getSubscription();
+    if (s && this.cfg.key !== key) { await s.unsubscribe(); s = null; }   // 金鑰換過，要重新登記
+    if (!s) s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)) });
+    const j = s.toJSON();
+    this.cfg = { ...this.cfg, key, sub: { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth } };
+  },
+  async enable() {
+    if (Notification.permission !== "granted" && await Notification.requestPermission() !== "granted") throw new Error("denied");
+    const id = this.cfg.id || [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
+    this.cfg = { ...this.cfg, id };
+    await this.sub(); await this.send(true);
+  },
+  async disable() {
+    const c = this.cfg; this.cfg = {}; clearTimeout(this.timer);
+    await db.del("push_todos").catch(() => {});
+    try { const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (s) await s.unsubscribe(); } catch {}
+    // 沒網路時雲端那份刪不掉也沒關係：裝置已取消登記，下次送出失敗時雲端會自己刪
+    if (c.id) await this.call("/off", { id: c.id }).catch(() => {});
+  },
+  touch() { if (!this.cfg.want && !this.cfg.ok) return; this.mirror(); clearTimeout(this.timer); this.timer = setTimeout(() => this.send(), 1200); },
+  async send(force, leaving) {
+    const c = this.cfg; if (!this.url || !c.id || !c.sub) return;
+    clearTimeout(this.timer);
+    const times = [...new Set(this.list().map(t => t.due).filter(d => d > now()))].slice(0, 100), live = S.twitchOn;
+    const sig = JSON.stringify([c.sub.endpoint, times, live]);
+    if (!force && c.ok && c.sig === sig) return;
+    this.mirror();
+    try {
+      await this.call("/save", { id: c.id, sub: c.sub, times, live }, leaving);
+      if (this.cfg.id === c.id) this.cfg = { ...this.cfg, ok: true, want: true, sig };
+    } catch (e) {
+      // 沒送成功就先不算開啟，讓小夥伴開著時照舊自己提醒；之後會再試
+      if (this.cfg.id === c.id) this.cfg = { ...this.cfg, ok: false, want: !force || !!c.want };
+      if (force) throw e;
+    }
+  },
+  async resume() {   // 每次打開：確認登記還有效，並補上開台狀態
+    if (!this.can() || !this.cfg.want || this.busy) return;
+    this.busy = true;
+    try {
+      if (Notification.permission !== "granted") { this.cfg = { ...this.cfg, ok: false }; return; }
+      const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+      const old = this.cfg.sub && this.cfg.sub.endpoint;
+      if (!s || s.endpoint !== old || this.cfg.day !== dayKey()) { await this.sub(); this.cfg = { ...this.cfg, day: dayKey() }; await this.send(true); }
+      else await this.send();
+      const at = await db.get("push_live"); if (at && at > S.liveSince && now() - at < LIVE_SHOW_MS) { store.set("liveSince", at); pet.updateState(); }
+    } catch {} finally { this.busy = false; }
+  }
+};
+
 const sync = {
   url: null, busy: false,
   get cfg() { return store.get("sync", {}); },
@@ -2162,7 +2263,10 @@ function init() {
   sync.load().then(() => { sync.daily(); if (!$("settings").hidden) renderSettings(); });
   window.addEventListener("resize", () => { pet.resize(); pet.snapToEdge(); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { checkReminders(); checkUpdate(false); pet.updateState(); dailyCheck(); twitchTick(); sync.daily(); } });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) push.send(false, true); else push.resume(); });
+  window.addEventListener("online", () => push.resume());
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  push.load().then(() => { push.resume(); if (!$("settings").hidden) renderSettings(); });
 }
 init();
 })();
