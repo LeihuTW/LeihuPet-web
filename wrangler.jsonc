@@ -1,0 +1,16 @@
+{
+  // 發電小夥伴：網頁版推播用的 Cloudflare Worker（程式在 push/worker.js）
+  "name": "leihupet-web",
+  "main": "push/worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "triggers": { "crons": ["0,5,10,15,20 11 * * *"] },   // 台灣時間 19:00～19:20 每 5 分鐘
+  "durable_objects": { "bindings": [
+    { "name": "DEVICE", "class_name": "Device" },
+    { "name": "HUB", "class_name": "Hub" }
+  ] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Device", "Hub"] }],
+  "vars": { "ORIGINS": "https://leihutw.github.io", "TWITCH": "leihustore" }
+}
