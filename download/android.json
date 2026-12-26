@@ -1,6 +1,6 @@
 {
- "versionCode": 19,
- "versionName": "1.4.0",
+ "versionCode": 20,
+ "versionName": "1.5.1",
  "url": "https://leihutw.github.io/LeihuPet-web/download/",
- "notes": "記事可以附圖片、搜尋和分類，待辦還能跟電腦同步"
+ "notes": "造型可以存成組合一鍵換上（最多十組），拖曳也更順"
 }
