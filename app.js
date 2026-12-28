@@ -1197,6 +1197,10 @@ function pickDue(initial) {
 // ================= 待辦清單泡泡（點上方「待辦」叫出來） =================
 // 版本更新記錄（新的放最上面）
 const CHANGELOG = [
+  ["1.6.0", [
+    "設定改成分頁：首頁、待辦、捷徑、外觀、互動、備份",
+    "比較長的內容先收起來，點一下再展開；已完成的待辦也會收在一起",
+    "待辦同步移到「備份」頁，跟備份還原放在一起"]],
   ["1.5.1", [
     "造型組合：把換好的圖存成一組，之後點一下就能整套換上，最多十組（設定的「小夥伴外觀」）",
     "開了通知後，待辦都由小夥伴提醒，不會再跳到 iPhone 捷徑",
@@ -1458,7 +1462,13 @@ function noteBrowser(f, limit, rerender) {
     const on = f.kind !== "all" || !!f.q.trim();
     const all = S.todos.slice().sort((a, b) => a.done - b.done || (a.due || 9e15) - (b.due || 9e15)).filter(t => !on || (noteIs(t, f.kind) && noteMatch(t, f.q.trim())));
     const show = on || !limit ? all : all.slice(0, limit);
-    for (const t of show) lst.append(todoRow(t, rerender));
+    if (on || limit) for (const t of show) lst.append(todoRow(t, rerender));
+    else {                      // 設定裡的完整清單：先列 8 件，其他和已完成的收起來
+      const todo = all.filter(t => !t.done), done = all.filter(t => t.done);
+      for (const t of todo.slice(0, 8)) lst.append(todoRow(t, rerender));
+      if (todo.length > 8) lst.append(fold("其他待辦", todo.length - 8 + " 件", ...todo.slice(8).map(t => todoRow(t, rerender))));
+      if (done.length) lst.append(fold("已完成", done.length + " 件", ...done.map(t => todoRow(t, rerender))));
+    }
     if (f.q.trim() && all.length) lst.append(el("p", { class: "note", text: `找到 ${all.length} 件` }));
     if (!all.length) lst.append(el("p", { class: "note", text: f.q.trim() ? `找不到「${f.q.trim()}」` + (f.kind === "all" ? "" : "，換成「全部」再找找看")
       : f.kind === "pic" ? "還沒有圖片記事。按輸入框裡的 🖼 就能拍照或選照片" : f.kind === "url" ? "還沒有網址記事。內容裡有網址就會自動歸在這裡" : f.kind === "text" ? "沒有純文字的記事" : "目前沒有待辦，好棒！" }));
@@ -1610,7 +1620,7 @@ function openPanel() {
 
   p.append(el("h3", { text: "捷徑" }));
   const links = S.links;
-  if (!links.length) p.append(el("p", { class: "note", text: "還沒有捷徑，到「⚙ 編輯」新增" }));
+  if (!links.length) p.append(el("button", { class: "linkbtn plain", style: "padding:10px 0;color:var(--sub);font-size:14px", text: "還沒有捷徑，點這裡新增 ›", onclick: () => { closePanel(); openSettings("links"); } }));
   else {
     const grid = el("div", { class: "apps" });
     links.forEach((l, i) => {
@@ -1624,7 +1634,7 @@ function openPanel() {
     sortableGrid(grid, order => { const L = S.links; S.links = order.map(i => L[i]); });
   }
   p.append(el("div", { class: "btnrow" },
-    el("button", { class: "btn", text: "⚙ 編輯", onclick: () => { closePanel(); openSettings(); } })));
+    el("button", { class: "btn", text: "⚙ 設定", onclick: () => { closePanel(); openSettings(); } })));
   $("panelWrap").hidden = false;
   p.scrollTop = keep;
 }
@@ -1645,7 +1655,7 @@ function todoRow(t, rerender) {
     el("span", {}, el("span", { class: t.done ? "done" : "", text: noteShow(t.text) }),
       t.due ? el("div", { class: "sub" + (late ? " late" : "") },
         (late ? "⚠ 已過期 " : "⏰ ") + fmtTime(t.due),
-        el("button", { class: "linkbtn", style: "font-size:12px;padding:2px 8px", text: "✕ 取消提醒", onclick: e => {
+        el("button", { class: "linkbtn", style: "font-size:13px;padding:4px 10px;color:var(--sub)", "aria-label": "取消「" + t.text + "」的提醒", text: "✕", onclick: e => {
           e.preventDefault(); e.stopPropagation();
           if (!confirm(`取消「${t.text}」的提醒？\n待辦會保留，只是不會再提醒。`)) return;
           S.todos = S.todos.map(x => x.id === t.id ? { ...x, due: null, notified: false } : x);
@@ -1653,11 +1663,11 @@ function todoRow(t, rerender) {
         } })) : null));
   return el("div", { class: "row noterow" }, label,
     el("button", { class: "linkbtn plain", style: "font-size:16px", "aria-label": "編輯「" + t.text + "」", text: "✏️", onclick: () => editTodo(t.id, rerender) }),
-    el("button", { class: "linkbtn", text: "刪除", onclick: () => { if (deleteTodo(t)) rerender(); } }), noteExtras(t));
+    el("button", { class: "linkbtn plain", style: "font-size:16px", "aria-label": "刪除「" + t.text + "」", text: "🗑", onclick: () => { if (deleteTodo(t)) rerender(); } }), noteExtras(t));
 }
 
 // ================= 設定頁 =================
-function openSettings() { renderSettings(); $("settings").hidden = false; }
+function openSettings(tab) { setTab = tab || "home"; renderSettings(); $("settings").hidden = false; $("settings").scrollTop = 0; }
 function closeSettings() { $("settings").hidden = true; settingsFilter = newFilter(); refreshIndicators(); }
 $("openSettings").addEventListener("click", () => { todoBubble.hide(); openSettings(); });
 $("todoChip").addEventListener("click", () => { pet.touched(); if (todoBubble.visible) todoBubble.hide(); else todoBubble.show(); });
@@ -1712,14 +1722,40 @@ function pushRows() {
     el("button", { class: "linkbtn", text: "關閉通知", onclick: async () => { await push.disable(); toast("通知關掉了"); renderSettings(); } })];
 }
 
+// ---------- 設定的分頁與收合 ----------
+const TABS = [["home", "🏠", "首頁"], ["todo", "📋", "待辦"], ["links", "🧩", "捷徑"], ["look", "🐯", "外觀"], ["talk", "💬", "互動"], ["data", "💾", "備份"]];
+let setTab = "home";
+const foldOpen = {};
+/** 點標題才展開；val 是收起來時也看得到的目前狀態 */
+function fold(title, val, ...kids) {
+  const v = el("span", { class: "val", text: val || "" });
+  const d = el("details", { class: "fold", open: !!foldOpen[title] }, el("summary", {}, el("span", { class: "t", text: title }), v), el("div", { class: "in" }, ...kids));
+  d.addEventListener("toggle", () => { foldOpen[title] = d.open; });
+  d.setVal = t => { v.textContent = t; };
+  return d;
+}
+/** 整張卡片都能收合，標題就是開關 */
+function foldCard(title, val, ...kids) { const d = fold(title, val, ...kids), c = el("section", { class: "card foldcard" }, d); c.setVal = d.setVal; return c; }
+const sw = (on, label, pick, sub) => { const cb = el("input", { type: "checkbox", checked: on }); cb.addEventListener("change", () => pick(cb.checked, cb)); return el("label", { class: "opt" }, el("span", { class: "grow" }, label, sub ? el("small", { text: sub }) : null), el("span", { class: "switch" }, cb, el("span"))); };
+function showTab(id) {
+  if (id !== setTab) $("settings").scrollTop = 0;
+  setTab = id;
+  for (const t of document.querySelectorAll("#settingsTabs button")) { const on = t.dataset.tab === id; t.classList.toggle("sel", on); t.setAttribute("aria-selected", String(on)); }
+  for (const t of document.querySelectorAll("#settingsBody > .tab")) t.hidden = t.dataset.tab !== id;
+}
+
 function renderSettings() {
   $("appVer").textContent = "v" + CHANGELOG[0][0];
-  const body = $("settingsBody"); body.textContent = "";
-  $("settingsStatus").textContent = "🟢 小夥伴正在畫面上";
+  const body = $("settingsBody"), pane = {}, keep = $("settings").scrollTop; body.textContent = "";
+  $("settingsTabs").replaceChildren(...TABS.map(([id, ic, name]) => {
+    const b = el("button", { role: "tab", onclick: () => showTab(id) }, el("i", { text: ic }), el("span", { text: name }), id === "home" && hasUpdate() ? el("b", { "aria-label": "有更新" }) : null);
+    b.dataset.tab = id; return b;
+  }));
+  for (const [id] of TABS) { body.append(pane[id] = el("div", { class: "tab", role: "tabpanel" })); pane[id].dataset.tab = id; }
 
   // 安裝與通知
-  const inst = card("小夥伴狀態");
-  if (!isStandalone()) inst.append(el("p", { class: "note", text: "iPhone：用 Safari 打開這個網址，按下方「分享」→「加入主畫面」，就能像 App 一樣使用。\nAndroid：Chrome 選單 →「安裝應用程式」或「加到主畫面」。" }));
+  const inst = card(isStandalone() ? "通知" : "安裝與通知");
+  if (!isStandalone()) inst.append(el("p", { class: "note", text: IS_IOS ? "先把小夥伴放到主畫面：用 Safari 打開這個網址，按下方「分享」→「加入主畫面」，之後從圖示打開。" : "想像 App 一樣用：打開瀏覽器選單 →「安裝應用程式」或「加到主畫面」。" }));
   if (push.can()) inst.append(...pushRows());
   else if (!("Notification" in window)) inst.append(el("p", { class: "note", text: "這台手機的瀏覽器不支援通知。iPhone 需要 iOS 16.4 以上，並先「加入主畫面」再打開。" }));
   else {
@@ -1730,44 +1766,45 @@ function renderSettings() {
     } }));
     inst.append(el("p", { class: "note", text: "網頁版的提醒只在小夥伴開著時準時；關掉後，下次打開會補提醒。" }));
   }
-  body.append(inst);
+  pane.home.append(inst);
 
   // 內容更新
+  const fmtDay = v => { const d = new Date(v); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
   const v = S.installedVersion;
-  body.append(card("內容更新",
-    el("p", { text: v ? "目前的台詞版本：" + new Date(v).toLocaleString("zh-TW", { hour12: false }) + " 版" : "目前的台詞版本：內建版本" }),
-    hasUpdate() ? el("p", { style: "color:var(--y)", text: "🎁 有新內容！按下更新看看多了什麼" }) : null,
+  pane.home.append(card("內容更新",
+    el("p", { style: hasUpdate() ? "color:var(--y)" : "", text: hasUpdate() ? "🎁 有新內容！按下更新看看多了什麼" : "新台詞、新造型都從這裡更新" }),
+    el("p", { class: "note", text: "目前的內容：" + (v ? fmtDay(v) + " 版" : "內建版本") }),
     el("button", { class: "btn full" + (hasUpdate() ? " primary" : ""), text: updating ? "更新中…" : "更新", onclick: runUpdate })));
 
   // 待辦
   const tIn = el("input", { type: "text", placeholder: "要做什麼？" });
   let pendingDue = null, addBtn;
-  const dueText = el("span", { style: "flex:1;color:var(--sub)", text: "不提醒" });
-  const dueClear = el("button", { class: "linkbtn", style: "white-space:nowrap", hidden: true, text: "✕ 不提醒" });
-  const setPending = v => { pendingDue = v; dueText.textContent = v ? "⏰ " + fmtTime(v) : "不提醒"; dueText.style.color = v ? "var(--y)" : "var(--sub)"; dueClear.hidden = !v; };
+  const dueText = el("span", { style: "flex:1;color:var(--y)" }), dueRow = el("div", { style: "display:flex;gap:8px;align-items:center;margin-top:8px", hidden: true });
+  const dueClear = el("button", { class: "linkbtn", style: "white-space:nowrap", text: "✕ 不提醒" });
+  dueRow.append(dueText, dueClear); dueRow.style.display = "none";
+  const setPending = v => { pendingDue = v; dueText.textContent = v ? "⏰ " + fmtTime(v) + " 提醒" : ""; dueRow.style.display = v ? "flex" : "none"; };
   dueClear.addEventListener("click", () => setPending(null));
   const tList = el("div"), tFilter = settingsFilter, tDraft = { pics: [] }, tStrip = el("div");
   const renderTodos = () => { tList.textContent = ""; tList.append(noteBrowser(tFilter, 0, renderTodos)); };
   const renderStrip = () => { tStrip.textContent = ""; if (tDraft.pics.length) tStrip.append(picStrip(tDraft.pics, i => { URL.revokeObjectURL(tDraft.pics[i].url); tDraft.pics.splice(i, 1); renderStrip(); })); };
   renderTodos();
-  body.append(card("待辦清單", picInput(tIn, tDraft, renderStrip), tStrip,
-    el("div", { style: "display:flex;gap:8px;align-items:center;margin-top:8px" }, dueText, dueClear),
-    el("button", { class: "btn full", text: "⏰ 設提醒時間", onclick: async () => {
+  pane.todo.append(card("待辦清單", picInput(tIn, tDraft, renderStrip), tStrip,
+    dueRow, el("div", { class: "btnrow" }, el("button", { class: "btn", text: "⏰ 設提醒時間", onclick: async () => {
       const v = await pickDue(pendingDue); if (v === undefined) return;
       setPending(v);
       if (tIn.value.trim() || tDraft.pics.length) addBtn.click();   // 有寫內容就直接加進待辦
     } }),
-    addBtn = el("button", { class: "btn primary full", text: "新增", onclick: async () => {
+    addBtn = el("button", { class: "btn primary", text: "新增", onclick: async () => {
       const t = tIn.value.trim(); if (!t && !tDraft.pics.length) { toast("先輸入要做什麼"); return; }
       const due = pendingDue;
       if (due && due <= now()) { toast("提醒時間已經過了，請重選"); return; }
       const list = tDraft.pics; tDraft.pics = [];
       if (!await addNote(t, due, list)) { tDraft.pics = list; return; }
       tIn.value = ""; setPending(null); renderStrip(); renderTodos(); refreshIndicators(); bubble.show(due ? "收到！時間到我會提醒你" : "收到！記下來了", 2000);
-    } }), el("div", { style: "margin-top:8px" }, tList)));
+    } })), el("div", { style: "margin-top:12px" }, tList)));
 
   // 待辦同步（雲端準備好才會出現）
-  if (sync.ready()) body.append(syncCard());
+  if (sync.ready()) pane.data.append(syncCard());
 
   // 捷徑
   const lName = el("input", { type: "text", placeholder: "名稱（例如：我的頻道）" });
@@ -1786,28 +1823,28 @@ function renderSettings() {
       } }) : null,
       el("button", { class: "linkbtn", text: "移除", onclick: () => { S.links = S.links.filter((_, j) => j !== i); renderLinks(); } }))));
   };
+  if (!S.links.length) foldOpen["＋ 新增網址捷徑"] = foldOpen["＋ 新增網址捷徑"] ?? true;
   renderLinks();
   const addLink = (name, url) => {
     if (S.links.length >= 12) { toast("最多 12 個捷徑"); return; }
     if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = "https://" + url;
     S.links = [...S.links, { name: name || url, url }]; renderLinks();
   };
-  body.append(card("捷徑（最多 12 個）",
-    el("p", { class: "note", text: "網頁版只能開「網址」，有 App 的網站（YouTube、IG 等）通常會自動跳到 App。" }),
+  pane.links.append(card("捷徑（最多 12 個）",
+    lList,
+    fold("＋ 新增網址捷徑", "", el("p", { class: "note", text: "網頁版只能開「網址」，有 App 的網站（YouTube、IG 等）通常會自動跳到 App。" }),
     el("div", { class: "chips" }, ...PRESET_LINKS.map(([n, u]) => el("button", { text: "＋ " + n, onclick: () => addLink(n, u) }))),
     lName, lUrl,
     el("button", { class: "btn full", text: "＋ 新增捷徑", onclick: () => {
       const u = lUrl.value.trim(); if (!u) { toast("請輸入網址"); return; }
       addLink(lName.value.trim(), u); lName.value = ""; lUrl.value = "";
-    } }),
-    el("h4", { text: "🧩 iPhone 捷徑" }),
-    el("p", { class: "note", text: "填「捷徑」App 裡的捷徑名稱（要一字不差），點了就會跑那個捷徑，可以用來開 App、切換專注模式等等。只有 iPhone／iPad 能用，執行時會跳到捷徑 App。" }),
+    } })),
+    fold("＋ 新增 iPhone 捷徑", "", el("p", { class: "note", text: "填「捷徑」App 裡的捷徑名稱（要一字不差），點了就會跑那個捷徑，可以用來開 App、切換專注模式等等。只有 iPhone／iPad 能用，執行時會跳到捷徑 App。" }),
     scName,
     el("button", { class: "btn full", text: "＋ 新增 iPhone 捷徑", onclick: () => {
       const n = scName.value.trim(); if (!n) { toast("請輸入捷徑名稱"); return; }
       addLink(n, shortcutURL(n)); scName.value = "";
-    } }),
-    el("div", { style: "margin-top:8px" }, lList)));
+    } }))));
 
   // 交給 iPhone 提醒事項
   const iosName = el("input", { type: "text", value: S.iosShortcut, "aria-label": "捷徑名稱" });
@@ -1815,12 +1852,12 @@ function renderSettings() {
   const iosSw = el("input", { type: "checkbox", checked: S.iosAuto });
   iosSw.addEventListener("change", () => store.set("iosAuto", iosSw.checked));
   const step = t => el("li", { text: t });
-  if (!push.cfg.want) body.append(card("交給 iPhone 提醒事項",
-    el("p", { class: "note", text: (push.can() ? "建議直接按最上面的「🔔 開啟通知」，由小夥伴提醒就好，不用裝捷徑。不想開通知的話，才需要用這個方法：把待辦交給 iPhone 內建的「提醒事項」。" : "網頁版要開著才會響。交給 iPhone 內建的「提醒事項」，關掉網頁也會準時通知。") + "需要先在 iPhone 裝一個捷徑（只要做一次）。" }),
+  const iosCard = push.cfg.want ? null : foldCard("改用 iPhone 提醒事項", "沒開通知時用",
+    el("p", { class: "note", text: (push.can() ? "建議直接按「首頁」的「🔔 開啟通知」，由小夥伴提醒就好，不用裝捷徑。不想開通知的話，才需要用這個方法：把待辦交給 iPhone 內建的「提醒事項」。" : "網頁版要開著才會響。交給 iPhone 內建的「提醒事項」，關掉網頁也會準時通知。") + "需要先在 iPhone 裝一個捷徑（只要做一次）。" }),
     el("a", { class: "btn primary full", href: IOS_SHORTCUT_INSTALL, target: "_blank", rel: "noopener", style: "text-decoration:none;display:flex;align-items:center;justify-content:center", text: "📲 安裝「小夥伴提醒」捷徑" }),
     el("p", { class: "note", text: "打開後按「加入捷徑」就裝好了，捷徑名稱不要改。裝完回來按下面的「試跑一次」確認。" }),
     el("label", { class: "opt" }, el("span", { class: "grow", text: "有提醒時間的待辦，新增後自動交給 iPhone" }), el("span", { class: "switch" }, iosSw, el("span"))),
-    el("p", { class: "note", text: "沒開的話，也可以點上方「待辦」→ 點一件 →「📲 交給 iPhone 提醒事項」手動送。" }),
+    el("p", { class: "note", text: "沒開的話，也可以點主畫面上方「待辦」→ 點一件 →「📲 交給 iPhone 提醒事項」手動送。" }),
     el("h4", { text: "捷徑名稱" }), iosName,
     el("button", { class: "btn full", text: "試跑一次（送一件測試提醒）", onclick: () => sendToIOS("小夥伴測試提醒", now() + 10 * 60000) }),
     el("details", { style: "margin-top:10px" },
@@ -1835,39 +1872,33 @@ function renderSettings() {
         step("如果捷徑問「要接收什麼輸入」，選「文字」。做好後回來按「試跑一次」，提醒事項 App 裡出現「小夥伴測試提醒」就成功了。"),
         step("最後加入動作「打開 URL」，網址填 https://leihutw.github.io/LeihuPet-web/ ，跑完會回到發電小夥伴，不會停在捷徑 App。"),
         step("想分享給大家：在捷徑上長按 → 分享 → 拷貝 iCloud 連結。")),
-      el("p", { class: "note", text: "想改成加到行事曆：把第 6 步換成「加入新行事曆事件」，開始時間選第 5 步的日期。" }))));
+      el("p", { class: "note", text: "想改成加到行事曆：把第 6 步換成「加入新行事曆事件」，開始時間選第 5 步的日期。" })));
 
   // 點一下
-  body.append(card("待辦提醒",
-    el("p", { class: "note", text: "點小夥伴只會聊天；點上方的「待辦」會叫小夥伴列出待辦清單。" }),
-    el("h4", { text: "待辦清單要列出多久之內的" }),
-    radios("todoRange", TODO_RANGES.map(r => r[0] === "全部" ? "全部" : r[0] + "要做的"), S.todoRange, i => store.set("todoRange", i)),
-    el("p", { class: "note", text: "沒設提醒時間的待辦、已經過期的待辦一定會列出來。" }),
-    el("h4", { text: "提醒事項的顯示方式" }),
-    radios("remindStyle", ["顯示文字（事項內容、時間）", "只用驚嘆號 ❗（小夥伴頭上掛紅色標記）"], S.remindStyle, i => { store.set("remindStyle", i); refreshIndicators(); }),
-    el("p", { class: "note", text: "選驚嘆號時，上方和小夥伴頭上只顯示 ❗，點上方的 ❗ 一樣看得到清單。" })));
+  let fRange, fStyle, fCats, fFont, fDrag;
+  const rangeName = i => TODO_RANGES[i][0], styleName = i => ["文字", "❗"][i];
+  pane.todo.append(card("清單和提醒",
+    fRange = fold("清單列出多久之內的", rangeName(S.todoRange), radios("todoRange", TODO_RANGES.map(r => r[0] === "全部" ? "全部" : r[0] + "要做的"), S.todoRange, i => { store.set("todoRange", i); fRange.setVal(rangeName(i)); }),
+    el("p", { class: "note", text: "沒設提醒時間的待辦、已經過期的待辦一定會列出來。" })),
+    fStyle = fold("提醒的顯示方式", styleName(S.remindStyle), radios("remindStyle", ["顯示文字（事項內容、時間）", "只用驚嘆號 ❗（小夥伴頭上掛紅色標記）"], S.remindStyle, i => { store.set("remindStyle", i); fStyle.setVal(styleName(i)); refreshIndicators(); }),
+    el("p", { class: "note", text: "選驚嘆號時，上方和小夥伴頭上只顯示 ❗，點上方的 ❗ 一樣看得到清單。" }))));
+  if (iosCard && (IS_IOS || !push.can())) pane.todo.append(iosCard);
 
   // 台詞
-  const sw = el("input", { type: "checkbox", checked: S.voiceOn });
-  sw.addEventListener("change", () => { store.set("voiceOn", sw.checked); if (sw.checked) voice.unlock(); renderVoiceBtn(); });
-  body.append(card("台詞設定",
-    el("p", { class: "note", text: "勾選要讓小夥伴說哪些台詞：" }),
-    ...CATS.map(c => {
+  const catVal = () => { const n = CATS.filter(c => S.catOn(c.key)).length; return n === CATS.length ? "全部" : n + "／" + CATS.length; };
+  pane.talk.append(card("台詞",
+    sw(S.voiceOn, "台詞聲音", on => { store.set("voiceOn", on); if (on) voice.unlock(); renderVoiceBtn(); }, "有配音的台詞會播出聲音"),
+    IS_IOS ? el("p", { class: "note", text: "聽不到聲音時，請關掉 iPhone 側邊的靜音開關。" }) : null,
+    fCats = fold("要說哪些台詞", catVal(), ...CATS.map(c => {
       const cb = el("input", { type: "checkbox", checked: S.catOn(c.key) });
-      cb.addEventListener("change", () => store.set("cat_" + c.key, cb.checked));
+      cb.addEventListener("change", () => { store.set("cat_" + c.key, cb.checked); fCats.setVal(catVal()); });
       return el("label", { class: "opt" }, cb, el("span", { text: c.label }));
-    }),
-    el("label", { class: "opt", style: "border-top:1px solid var(--border);margin-top:6px;padding-top:12px" },
-      el("span", { class: "grow", text: "台詞聲音（有配音的台詞會播出聲音）" }),
-      el("span", { class: "switch" }, sw, el("span"))),
-    el("p", { class: "note", text: "主畫面上方的 🔊／🔇 也能直接開關。iPhone 請把側邊的靜音開關關掉，才聽得到聲音。" })));
+    }))));
 
   // 開台通知
-  const tw = el("input", { type: "checkbox", checked: S.twitchOn });
-  tw.addEventListener("change", () => { store.set("twitchOn", tw.checked); push.touch(); });
-  body.append(card("開台通知",
-    el("label", { class: "opt" }, el("span", { class: "grow", text: "雷虎開台時通知我" }), el("span", { class: "switch" }, tw, el("span"))),
-    el("p", { class: "note", text: "每天晚上 7:00～7:20 每 5 分鐘確認一次有沒有開台。網頁版要開著小夥伴才收得到。開台期間小夥伴會多講直播相關台詞。" }),
+  pane.talk.append(card("開台通知",
+    sw(S.twitchOn, "雷虎開台時通知我", on => { store.set("twitchOn", on); push.touch(); }, push.on() ? "關掉小夥伴也收得到" : "要開著小夥伴才收得到"),
+    el("p", { class: "note", text: "每天晚上 7:00～7:20 確認有沒有開台。" }),
     el("a", { class: "btn full", href: TWITCH_URL, target: "_blank", rel: "noopener", style: "text-decoration:none", text: "打開雷虎的 Twitch" })));
 
   // 生日
@@ -1880,7 +1911,7 @@ function renderSettings() {
     const m = r[0], d = Math.min(r[1], DAYS_IN[r[0] - 1]);
     store.set("birthday", { m, d }); store.set("bdayGreet", ""); renderSettings(); toast(`生日設定好了：${m} 月 ${d} 日`);
   };
-  body.append(card("生日（選填）",
+  pane.talk.append(card("生日（選填）",
     el("p", { text: b ? `🎂 你的生日：${b.m} 月 ${b.d} 日` : "設定可能會有驚喜" }),
     el("div", { class: "btnrow" },
       el("button", { class: "btn" + (b ? "" : " primary"), text: b ? "修改" : "設定生日", onclick: pickBirthday }),
@@ -1888,26 +1919,24 @@ function renderSettings() {
 
   // 陪伴紀錄
   const st = S.stats, hidden = allLines().filter(l => l.u), got = hidden.filter(l => unlockedRule(l.u)).length;
-  body.append(card("陪伴紀錄",
-    el("p", { text: `📅 陪伴天數：${st.days} 天（連續 ${st.streak} 天）` }),
-    el("p", { text: `👆 點了小夥伴：${st.taps} 次` }),
-    hidden.length ? el("p", { text: `🔓 隱藏台詞：已解鎖 ${got} / ${hidden.length} 句` }) : null,
+  pane.home.append(card("陪伴紀錄",
+    el("div", { class: "nums" }, ...[[st.days, "陪伴天數"], [st.streak, "連續天數"], [st.taps, "互動次數"], ...(hidden.length ? [[got + "/" + hidden.length, "隱藏台詞"]] : [])].map(([n, t]) => el("div", {}, el("b", { text: String(n) }), el("span", { text: t })))),
     el("p", { class: "note", text: "天天打開、多跟小夥伴互動，會解鎖隱藏台詞喔！" })));
 
   // 拖曳手感
   const FONTS = [["meatball", "獅尾肉丸（明體風格，圓角收尾）"], ["meatballBold", "獅尾肉丸 粗體（字比較粗、比較好讀）"], ["toothpaste", "獅尾牙膏圓體（圓體，比較可愛）"]];
   const fontNow = Math.max(0, FONTS.findIndex(f => f[0] === store.get("font", "meatball")));
-  body.append(card("字型",
-    radios("font", FONTS.map(f => f[1]), fontNow, i => {
+  pane.look.append(fFont = foldCard("字型", FONTS[fontNow][1].split("（")[0], radios("font", FONTS.map(f => f[1]), fontNow, i => {
       const v = FONTS[i][0];
-      store.set("font", v);
+      store.set("font", v); fFont.setVal(FONTS[i][1].split("（")[0]);
       document.documentElement.classList.toggle("tp", v === "toothpaste");
       document.documentElement.classList.toggle("mb", v === "meatballBold");
       toast("換成" + FONTS[i][1].split("（")[0] + "了" + (i ? "（第一次要下載字型，稍等一下）" : ""));
     }),
-    el("p", { class: "note", text: "兩種都是獅尾字型（SIL OFL 開源授權）。" })));
-  body.append(card("拖曳手感",
-    radios("dragMode", ["彈力球模式（甩出去會在畫面上反彈）", "普通拖曳模式（只滑一小段、不反彈）"], S.dragMode, i => store.set("dragMode", i))));
+    el("p", { class: "note", text: "都是獅尾字型（SIL OFL 開源授權）。" })));
+  const DRAGS = ["彈力球", "普通拖曳"];
+  pane.look.append(fDrag = foldCard("拖曳手感", DRAGS[S.dragMode],
+    radios("dragMode", ["彈力球（甩出去會在畫面上反彈）", "普通拖曳（只滑一小段、不反彈）"], S.dragMode, i => { store.set("dragMode", i); fDrag.setVal(DRAGS[i]); })));
 
   // 外觀
   const sizeLabel = el("p", { text: "大小：" + S.size });
@@ -1952,7 +1981,7 @@ function renderSettings() {
       saved ? null : el("button", { class: "btn small primary", text: "更新這組", onclick: async () => { try { await combos.update(cur.id); toast("「" + cur.name + "」更新好了"); } catch { toast("存不進去，手機空間可能不夠", 3000); } renderCombos(); } }),
       el("button", { class: "btn small", text: "改名", onclick: async () => { const n = await askName("改名字", cur.name); if (n) { combos.rename(cur.id, n); renderCombos(); } } }),
       el("button", { class: "linkbtn", text: "刪除", onclick: async () => { if (!confirm(`刪除「${cur.name}」這組？\n現在的樣子不會變。`)) return; await combos.del(cur.id); renderCombos(); toast("刪掉了"); } })));
-    kids.push(el("p", { class: "note", text: list.length ? "點一下就能整套換上。" : "在下面換好圖後存成一組，之後點一下就能整套換上，最多十組。" }));
+    kids.push(el("p", { class: "note", text: list.length ? "點一下就能整套換上。" : "在下面的「自己換圖」放好圖後存成一組，之後點一下就能整套換上，最多十組。" }));
     const left = (comboBox.querySelector(".looks") || {}).scrollLeft || 0; row.classList.add("looks");
     comboBox.replaceChildren(...kids); row.scrollLeft = left;
   };
@@ -1978,19 +2007,19 @@ function renderSettings() {
       rows.push(el("div", { class: "row" }, th,
         el("div", { class: "grow" }, el("div", { text: st.label }), el("div", { class: "sub", text: prefix + st.hint })),
         user ? el("button", { class: "linkbtn", text: "清除", onclick: async () => { await db.del("user_" + st.key); combos.changed(); relook(); } }) : null,
-        el("button", { class: "btn small" + (user ? "" : " primary"), text: "選擇圖片", onclick: () => file.click() }), file));
+        el("button", { class: "btn small", text: "換圖", onclick: () => file.click() }), file));
     }
     stList.replaceChildren(...rows);
   };
   renderStates();
-  body.append(card("小夥伴外觀", sizeLabel, range, skinBox, comboBox, el("h4", { text: "各狀態的圖" }),
-    el("p", { class: "note", text: "也能自行改成去背PNG、GIF，格式須為正方形。每種狀態都能放一張圖，沒放的會用上面選的官方造型，或沿用「待機」那張。" }),
+  pane.look.prepend(card("小夥伴外觀", sizeLabel, range, skinBox, comboBox, fold("自己換圖", "",
+    el("p", { class: "note", text: "用正方形的去背 PNG 或 GIF。沒放圖的狀態，會用官方造型或「待機」那張。" }),
     stList,
     el("button", { class: "btn full", text: "還原預設雷虎圖樣", onclick: async () => {
       if (!combos.saved && await combos.anyUser() && !confirm("現在放的圖還沒存起來，還原後會不見。要還原嗎？")) return;
       for (const st of STATES) await db.del("user_" + st.key);
       combos.mark("", false); await relook(); toast("已還原預設雷虎圖樣");
-    } })));
+    } }))));
 
   // 備份與還原
   const imp = el("input", { type: "file", accept: ".json,application/json", hidden: true });
@@ -2000,19 +2029,17 @@ function renderSettings() {
     try { const what = await importBackup(await f.text()); await loadImages(); pet.resize(); renderSettings(); refreshIndicators(); toast("已還原：" + what, 3000); }
     catch (e) { toast("匯入失敗：" + (e.message || e), 3000); }
   });
-  body.append(card("備份與還原",
-    el("p", { class: "note", text: "換手機或換瀏覽器前先匯出備份檔（含待辦和附的圖片、捷徑、設定、生日、陪伴紀錄、自選圖樣、造型組合），再到新的地方匯入。" }),
+  pane.data.append(card("備份與還原",
+    el("p", { class: "note", text: "換手機或換瀏覽器時，先匯出備份檔，再到新的地方匯入。" }),
     el("div", { class: "btnrow" },
       el("button", { class: "btn", text: "匯出備份", onclick: exportBackup }),
       el("button", { class: "btn", text: "匯入備份", onclick: () => imp.click() }), imp),
-    el("p", { class: "note", text: "Android 版的備份也能匯入（App 捷徑除外）。" })));
+    fold("備份裡有什麼？", "", el("p", { class: "note", text: "待辦和附的圖片、捷徑、設定、生日、陪伴紀錄、自選圖樣、造型組合。\nAndroid 版的備份也能匯入（App 捷徑除外）。" }))));
 
-  // Android 版
-  body.append(card("Android 版",
-    el("p", { class: "note", text: "Android 手機可以安裝 App 版：小夥伴會浮在所有 App 上面，捷徑也能直接開手機裡的 App。" }),
-    el("a", { class: "btn full", href: "download/", target: "_blank", rel: "noopener", style: "text-decoration:none", text: "前往 Android 版下載頁" })));
-
-  body.append(card("隱私說明", el("p", { class: "note", style: "white-space:pre-line", text:
+  const logOf = ([v, items]) => el("div", {}, el("h5", { text: v === "更早" ? v : "v" + v }), el("ul", {}, ...items.map(i => el("li", { text: i }))));
+  pane.home.append(foldCard("版本更新記錄", "v" + CHANGELOG[0][0], el("div", { class: "changelog" }, ...CHANGELOG.slice(0, 3).map(logOf)),
+    fold("更早的版本", "", el("div", { class: "changelog" }, ...CHANGELOG.slice(3).map(logOf)))));
+  pane.home.append(foldCard("隱私說明", "", el("p", { class: "note", style: "white-space:pre-line", text:
     "・你的待辦、記事附的圖片、捷徑、設定、生日都只存在這支手機的瀏覽器裡，不會上傳。\n" +
     (sync.ready() ? "・有打開「待辦同步」時，待辦會先在這裡加密才上傳，只有輸入同一組同步碼的裝置解得開；隨時可以停止並刪掉雲端那份。\n" : "") +
     (push.can() ? "・有開啟通知時，雲端只會存「通知要送到哪台裝置」和「幾點要通知」，不會有待辦的內容；關閉通知就會一起刪掉。\n" : "") +
@@ -2023,13 +2050,15 @@ function renderSettings() {
     (() => {
       // GoatCounter 看到 localStorage 的 skipgc = "t" 就不會計數
       let on = true; try { on = localStorage.getItem("skipgc") !== "t"; } catch {}
-      const cb = el("input", { type: "checkbox", checked: on });
-      cb.addEventListener("change", () => { try { cb.checked ? localStorage.removeItem("skipgc") : localStorage.setItem("skipgc", "t"); } catch {} toast(cb.checked ? "謝謝你參與統計 ⚡" : "之後不會再計數了"); });
-      return el("label", { class: "opt" }, el("span", { class: "grow", text: "參與匿名統計" }), el("span", { class: "switch" }, cb, el("span")));
+      return sw(on, "參與匿名統計", v => { try { v ? localStorage.removeItem("skipgc") : localStorage.setItem("skipgc", "t"); } catch {} toast(v ? "謝謝你參與統計 ⚡" : "之後不會再計數了"); });
     })()));
-  body.append(card("版本更新記錄", el("div", { class: "changelog" }, ...CHANGELOG.map(([v, items]) =>
-    el("div", {}, el("h5", { text: v === "更早" ? v : "v" + v }), el("ul", {}, ...items.map(i => el("li", { text: i }))))))));
-  body.append(el("footer", { class: "credit", text: "製作人 肯茲\n問題回報／功能建議：leihustore@gmail.com" }));
+  // Android 版
+  pane.home.append(foldCard("Android 版", "",
+    el("p", { class: "note", text: "Android 手機可以安裝 App 版：小夥伴會浮在所有 App 上面，捷徑也能直接開手機裡的 App。" }),
+    el("a", { class: "btn full", href: "download/", target: "_blank", rel: "noopener", style: "text-decoration:none", text: "前往 Android 版下載頁" })));
+
+  showTab(setTab); $("settings").scrollTop = keep;
+  pane.home.append(el("footer", { class: "credit", text: "製作人 肯茲\n問題回報／功能建議：leihustore@gmail.com" }));
 }
 
 // ================= 待辦同步 =================
@@ -2239,7 +2268,8 @@ let syncShowCode = false;
 function syncCard() {
   const c = sync.cfg;
   const done = r => { toast(r.ok ? "待辦同步好了" : "同步失敗：" + r.msg, r.ok ? 1800 : 3500); renderSettings(); };
-  const intro = el("p", { class: "note", text: "手機、電腦用同一組同步碼，待辦就會一樣。內容會先在你的裝置上加密才上傳，雲端只看得到亂碼。捷徑、設定、記事附的圖片不會同步。" });
+  const intro = el("div", {}, el("p", { class: "note", text: "手機、電腦用同一組同步碼，待辦就會一樣。" }),
+    fold("安全嗎？會同步哪些？", "", el("p", { class: "note", text: "內容會先在你的裝置上加密才上傳，雲端只看得到亂碼。捷徑、設定、記事附的圖片不會同步。" })));
   if (!sync.on()) {
     const inp = el("input", { type: "text", placeholder: "輸入同步碼，例如 ABCD-EFGH-JKMN", autocapitalize: "characters", autocomplete: "off", spellcheck: "false", "aria-label": "同步碼" });
     const join = async () => { try { await sync.setCode(inp.value); } catch (e) { toast(e.message, 3500); return; } done(await sync.run()); };

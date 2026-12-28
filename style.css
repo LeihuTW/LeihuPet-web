@@ -85,16 +85,45 @@ button { font: inherit; color: inherit; }
 .page { position: fixed; inset: 0; z-index: 30; background: var(--bg); overflow-y: auto; -webkit-overflow-scrolling: touch;
   animation: slide .2s ease-out; -webkit-user-select: text; user-select: text; }
 @keyframes slide { from { transform: translateX(30px); opacity: 0; } }
-.pagehead { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 6px;
-  padding: calc(var(--sat) + 10px) 16px 12px 6px; background: var(--header); border-bottom: 3px solid var(--y); }
+.pagehead { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px;
+  padding: calc(var(--sat) + 8px) 12px 0 6px; background: var(--header); border-bottom: 3px solid var(--y); }
+/* 分頁列：固定在最上面，捲到哪都換得了頁 */
+#settingsTabs { flex: 1 0 100%; display: flex; max-width: 640px; margin: 6px auto 0; padding-left: 6px; }
+#settingsTabs button { position: relative; flex: 1 1 0; min-width: 0; min-height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  border: 0; border-radius: 12px 12px 0 0; background: none; color: var(--sub); font-size: 14px; cursor: pointer; }
+#settingsTabs i { font-style: normal; font-size: 18px; line-height: 1.2; }
+#settingsTabs .sel { background: var(--y); color: var(--ony); }
+#settingsTabs b { position: absolute; top: 6px; left: calc(50% + 12px); width: 9px; height: 9px; border-radius: 50%; background: #FF5A4F; }
+/* 收合的內容：右邊寫目前的設定，不用展開也看得到 */
+.fold { border-top: 1px solid var(--border); margin-top: 8px; }
+.fold > summary { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 4px 2px; font-size: 15px; cursor: pointer; list-style: none; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary .t { flex: 1; min-width: 0; }
+.fold > summary .val { color: var(--y); font-size: 14px; text-align: right; }
+.fold > summary::after { content: ""; width: 8px; height: 8px; margin: 0 6px 4px 4px; border: solid var(--sub); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .15s; flex: none; }
+.fold[open] > summary::after { transform: rotate(-135deg); margin-bottom: -4px; }
+.fold > .in { padding: 0 2px 8px; }
+.fold + .fold { margin-top: 0; }
+.card > h2 + .fold { border-top: 0; margin-top: -4px; }
+.card > p { margin: 4px 0; }
+.card > .fold:last-child { margin-bottom: -8px; }
+.card.foldcard { padding: 4px 16px; }
+.foldcard > .fold { border-top: 0; margin: 0 !important; }
+.foldcard > .fold > summary { min-height: 52px; font-size: 17px; color: var(--y); }
+.foldcard > .fold > summary .val { color: var(--sub); }
+/* 陪伴紀錄的數字 */
+.nums { display: flex; gap: 8px; margin: 6px 0 8px; }
+.nums > div { flex: 1; min-width: 0; padding: 10px 4px; border-radius: 12px; background: var(--field); text-align: center; }
+.nums b { display: block; font-size: 22px; font-weight: normal; color: var(--y); line-height: 1.3; }
+.nums span { font-size: 13px; color: var(--sub); }
 .pagetitle { font-size: 22px; }
 .pagestatus { color: var(--y); font-size: 14px; }
-.pagever { margin-left: auto; align-self: flex-start; padding: 6px 8px 0 0; color: var(--sub); font-size: 13px; white-space: nowrap; }
+.pagever { margin-left: auto; padding: 0 8px 0 0; color: var(--sub); font-size: 13px; white-space: nowrap; }
 #settingsBody { max-width: 640px; margin: 0 auto; padding: 4px 14px calc(var(--sab) + 32px); }
 .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 14px 16px 16px; margin-top: 14px; }
 .card > h2 { margin: 0 0 8px; font-size: 17px; font-weight: normal; color: var(--y); }
 .card h4 { margin: 14px 0 4px; font-size: 16px; font-weight: normal; color: var(--y); }
-.note { color: var(--sub); font-size: 13px; margin: 2px 0 6px; white-space: pre-line; }
+.note { color: var(--sub); font-size: 14px; line-height: 1.6; margin: 4px 0 6px; white-space: pre-line; }
 .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 16px;
   border-radius: 12px; border: 1px solid #6A717B; background: transparent; color: var(--text); font-size: 15px; cursor: pointer; }
 .btn.primary { background: var(--y); border-color: var(--y); color: var(--ony); }
@@ -106,11 +135,13 @@ input[type=text], input[type=url], input[type=datetime-local], select {
   width: 100%; background: var(--field); color: var(--text); border: 1px solid var(--border); border-radius: 10px;
   padding: 10px 12px; font: inherit; font-size: 16px; color-scheme: dark; }
 label.opt { display: flex; align-items: center; gap: 10px; padding: 8px 2px; font-size: 15px; cursor: pointer; }
+label.opt .grow { flex: 1; min-width: 0; }
+label.opt small { display: block; color: var(--sub); font-size: 13px; }
 label.opt input { width: 20px; height: 20px; accent-color: var(--y); flex: none; }
 .row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); }
 .row:first-child { border-top: 0; }
 .row .grow { flex: 1; min-width: 0; }
-.row .sub { color: var(--sub); font-size: 12px; }
+.row .sub { color: var(--sub); font-size: 13px; }
 .row .late { color: var(--danger); }
 .linkbtn { background: none; border: 0; color: var(--danger); font-size: 14px; padding: 8px 4px; cursor: pointer; }
 .linkbtn.plain { color: var(--sub); font-size: 18px; }
@@ -245,3 +276,8 @@ button.pic { cursor: pointer; }
 .viewer .area { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; touch-action: none; }
 .viewer .area img { max-width: 100%; max-height: 100%; -webkit-user-drag: none; user-select: none; -webkit-user-select: none; pointer-events: none; will-change: transform; }
 .viewer .vfoot { display: flex; gap: 8px; padding: 10px 14px calc(var(--sab) + 12px); background: var(--header); }
+
+/* 設定裡的待辦：每件高度一致 */
+#settingsBody .row.noterow { padding: 4px 0; }
+#settingsBody .noterow .sub { line-height: 1.4; }
+#settingsBody .noterow .linkbtn.plain { min-width: 40px; min-height: 40px; }
