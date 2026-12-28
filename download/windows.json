@@ -1,8 +1,8 @@
 {
-  "versionCode": 4,
-  "versionName": "1.3.0",
-  "url": "https://leihutw.github.io/LeihuPet-web/download/LeihuPet.exe",
-  "page": "https://leihutw.github.io/LeihuPet-web/download/#windows",
-  "notes": "程式會自己更新了，之後不用再手動下載蓋掉檔案",
-  "sha256": "491683c67fd88a2652aee659f01e3681a216e8f2b35d7d1896949709a3b9b2ef"
+ "versionCode": 4,
+ "versionName": "1.3.0",
+ "url": "https://leihutw.github.io/LeihuPet-web/download/LeihuPet.exe",
+ "page": "https://leihutw.github.io/LeihuPet-web/download/#windows",
+ "notes": "以後程式會自己更新，不用再手動下載蓋掉檔案；設定也改成分頁更好找",
+ "sha256": "491683c67fd88a2652aee659f01e3681a216e8f2b35d7d1896949709a3b9b2ef"
 }

@@ -1,6 +1,6 @@
 {
- "versionCode": 20,
- "versionName": "1.5.1",
+ "versionCode": 21,
+ "versionName": "1.6.0",
  "url": "https://leihutw.github.io/LeihuPet-web/download/",
- "notes": "造型可以存成組合一鍵換上（最多十組），拖曳也更順"
+ "notes": "小夥伴可以改放成桌面小工具（2×2、3×3），設定也改成分頁更好找"
 }
